@@ -1,0 +1,86 @@
+name: Bug report
+description: Something in Yap-o-Matic or its addon doesn't work as it should.
+labels: [bug, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. One problem per report, please.
+
+        **Before you paste anything:** the log and the addon's debug output can hold what you dictated,
+        player names and your Windows user name in file paths. Look through them and remove anything
+        you don't want public. Don't attach debug recordings: they're your voice.
+
+        A security problem? Don't report it here: see the Security tab (Report a vulnerability).
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, and what Yap-o-Matic did.
+      placeholder: I said "Guild, anyone for Deadmines?" and it went to Say instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: Steps from a fresh start, if you know them. "It happens sometimes" is fine too.
+      placeholder: |
+        1. Start Yap-o-Matic and WoW.
+        2. Press the hotkey and say ...
+        3. ...
+
+  - type: input
+    id: version
+    attributes:
+      label: Yap-o-Matic version
+      description: In the Settings window's title bar, or the tray icon's tooltip.
+      placeholder: "0.35.4"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Speech engine
+      description: Settings, Speech engine.
+      options:
+        - Whisper (NVIDIA graphics card)
+        - Parakeet (processor)
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: system
+    attributes:
+      label: Windows and graphics card
+      placeholder: Windows 11, NVIDIA RTX 3060
+
+  - type: dropdown
+    id: game
+    attributes:
+      label: Did it happen in game?
+      options:
+        - "Yes, in WoW chat"
+        - "No, in the app (Settings, tray, installer)"
+        - Not sure
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Right-click the tray icon, then Open log, and paste the lines from around the problem.
+        For a wrong channel or name, `/yom debug log on` in game first, then try again.
+        Check it for anything private first (see the top of this form).
+      render: text
