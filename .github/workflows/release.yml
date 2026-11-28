@@ -4,11 +4,16 @@
 #
 # A tag with a "-test" suffix (v1.2.3-test1) runs the same steps for trying the workflow out and
 # makes a draft pre-release marked as a test, to be deleted with its tag afterwards.
+#
+# Run by hand (Actions > Release > Run workflow), it builds and tests whatever branch it's given and
+# keeps the installer as a workflow artifact for 7 days: no release, no attestation. This is the
+# public repo's only workflow; the dev repo carries the file but never runs it.
 name: Release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,18 +36,21 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Check the tag matches the version
+      - name: Check the version, and the tag against it
         id: version
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:TAG
           $version = ([xml](Get-Content app/src/YapOMatic/YapOMatic.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           $toc = (Select-String -Path addon/YapOMatic/YapOMatic.toc -Pattern '^## Version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
           if ($version -ne $toc) { throw "App version $version and addon version $toc differ." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          if (-not $tag) { exit 0 } # a run by hand has no tag to check
           $test = $tag -match '-test\d*$'
           $base = $tag -replace '-test\d*$', ''
           if ($base -ne "v$version") { throw "Tag $tag doesn't match the version $version in the source." }
-          "version=$version" >> $env:GITHUB_OUTPUT
           "test=$($test.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - name: Test
@@ -64,12 +72,13 @@ jobs:
 
       # GitHub only stores attestations for public repos on this plan, so this waits for the flip.
       - name: Attest the installer
-        if: ${{ !github.event.repository.private }}
+        if: github.ref_type == 'tag' && !github.event.repository.private
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/Yap-o-Matic-${{ steps.version.outputs.version }}.exe
 
       - name: Write the release notes
+        if: github.ref_type == 'tag'
         shell: pwsh
         run: |
           $version = '${{ steps.version.outputs.version }}'
@@ -99,15 +108,27 @@ jobs:
           $notes | Set-Content -Encoding utf8 release-notes.md
 
       - name: Create the draft release
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
           $version = '${{ steps.version.outputs.version }}'
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:TAG
           $title = "Yap-o-Matic $version"
           $extra = @()
           if ('${{ steps.version.outputs.test }}' -eq 'true') { $title += ' (workflow test)'; $extra += '--prerelease' }
           gh release create $tag --draft --verify-tag --title $title --notes-file release-notes.md @extra `
             "dist/Yap-o-Matic-$version.exe" "dist/Yap-o-Matic-$version.exe.sha256"
           if ($LASTEXITCODE) { throw "gh release create failed" }
+
+      - name: Keep the installer (run by hand)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Yap-o-Matic-${{ steps.version.outputs.version }}-${{ github.sha }}
+          path: |
+            dist/Yap-o-Matic-${{ steps.version.outputs.version }}.exe
+            dist/Yap-o-Matic-${{ steps.version.outputs.version }}.exe.sha256
+          retention-days: 7
