@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/YapOMatic.Core/YapOMatic.Core.csproj" />
+    <Project Path="src/YapOMatic/YapOMatic.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/YapOMatic.Core.Tests/YapOMatic.Core.Tests.csproj" />
+  </Folder>
+</Solution>

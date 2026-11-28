@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\YapOMatic.Core\YapOMatic.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="3.3.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <!-- Keep in step with the addon's ## Version (scripts/publish.ps1 checks). -->
+    <Version>0.35.4</Version>
+    <Product>Yap-o-Matic</Product>
+    <!-- The exe's file description: the name Windows puts on notifications and in Task Manager. -->
+    <AssemblyTitle>Yap-o-Matic</AssemblyTitle>
+    <!-- Icons/ is built from assets/ by scripts/make-icons.cs. -->
+    <ApplicationIcon>Icons\YapOMatic.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Icons\*.ico;Icons\*.png" LogicalName="Icons.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The addon ships with the app, which installs it into WoW. -->
+  <ItemGroup>
+    <None Include="..\..\..\addon\YapOMatic\**\*" Link="addon\YapOMatic\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
