@@ -1,0 +1,113 @@
+# Builds the installer for a version tag (v1.2.3) and puts it on a draft GitHub Release, with its
+# SHA-256 and, once the repo is public, a build attestation that ties the installer to this source
+# and this workflow run. The owner reads the draft and publishes it; nothing reaches players before.
+#
+# A tag with a "-test" suffix (v1.2.3-test1) runs the same steps for trying the workflow out and
+# makes a draft pre-release marked as a test, to be deleted with its tag afterwards.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository == 'ghaus24/Yap-o-Matic'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # sign the build attestation
+      attestations: write  # store it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the tag matches the version
+        id: version
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = ([xml](Get-Content app/src/YapOMatic/YapOMatic.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $toc = (Select-String -Path addon/YapOMatic/YapOMatic.toc -Pattern '^## Version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          if ($version -ne $toc) { throw "App version $version and addon version $toc differ." }
+          $test = $tag -match '-test\d*$'
+          $base = $tag -replace '-test\d*$', ''
+          if ($base -ne "v$version") { throw "Tag $tag doesn't match the version $version in the source." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "test=$($test.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Test
+        run: dotnet test app/YapOMatic.slnx -c Release
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        shell: pwsh
+        run: ./scripts/publish.ps1
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $exe = "dist/Yap-o-Matic-${{ steps.version.outputs.version }}.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Yap-o-Matic-${{ steps.version.outputs.version }}.exe" | Set-Content -NoNewline "$exe.sha256"
+
+      # GitHub only stores attestations for public repos on this plan, so this waits for the flip.
+      - name: Attest the installer
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/Yap-o-Matic-${{ steps.version.outputs.version }}.exe
+
+      - name: Write the release notes
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          # This version's CHANGELOG section: from its heading to the next one.
+          $lines = Get-Content CHANGELOG.md
+          $start = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match "^## $([regex]::Escape($version))\b" })
+          if ($start -lt 0) { throw "CHANGELOG.md has no section for $version." }
+          $end = [array]::FindIndex($lines, $start + 1, [Predicate[string]] { param($l) $l.StartsWith('## ') })
+          $section = $lines[($start + 1)..($(if ($end -lt 0) { $lines.Count } else { $end }) - 1)] -join "`n"
+          $exe = "Yap-o-Matic-$version.exe"
+          $notes = @"
+          ## Install
+
+          Download **$exe** below and run it. It installs for your Windows user only, so it doesn't ask for admin. If the .NET 10 Desktop Runtime is missing, it installs that first, and that part asks for permission. The app installs the WoW addon itself. It downloads its speech model the first time it runs.
+
+          To update, close Yap-o-Matic and run the new installer. Your settings and downloads stay.
+
+          If Windows SmartScreen warns about an unknown app, choose **More info**, then **Run anyway**.
+
+          ## What's new in $version
+          $($section.TrimEnd())
+
+          ## Checking the download
+
+          ``$exe.sha256`` holds the installer's SHA-256. In PowerShell: ``Get-FileHash $exe``.
+          "@
+          $notes | Set-Content -Encoding utf8 release-notes.md
+
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $tag = '${{ github.ref_name }}'
+          $title = "Yap-o-Matic $version"
+          $extra = @()
+          if ('${{ steps.version.outputs.test }}' -eq 'true') { $title += ' (workflow test)'; $extra += '--prerelease' }
+          gh release create $tag --draft --verify-tag --title $title --notes-file release-notes.md @extra `
+            "dist/Yap-o-Matic-$version.exe" "dist/Yap-o-Matic-$version.exe.sha256"
+          if ($LASTEXITCODE) { throw "gh release create failed" }
