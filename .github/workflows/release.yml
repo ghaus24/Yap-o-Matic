@@ -5,7 +5,8 @@
 # published release, so publishing is what ships the update.
 #
 # A tag with a "-test" suffix (v1.2.3-test1) runs the same steps for trying the workflow out and
-# makes a draft pre-release marked as a test, to be deleted with its tag afterwards.
+# makes a draft pre-release marked as a test. Delete the draft afterwards; the tag stays, since the
+# repo's rules don't let v* tags be deleted.
 #
 # Run by hand (Actions > Release > Run workflow), it builds and tests whatever branch it's given and
 # keeps the installer as a workflow artifact for 7 days: no release, no attestation. This is the

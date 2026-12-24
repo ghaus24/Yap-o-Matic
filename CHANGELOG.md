@@ -2,6 +2,11 @@
 
 What changed in each version of Yap-o-Matic (WoW Dictate before 0.15), newest first.
 
+## 1.0.1 — 2026-12-23
+
+- The log now says when a check for updates finds you have the latest version, so it shows that
+  updating works.
+
 ## 1.0.0 — 2026-12-23
 
 - Yap-o-Matic 1.0, its first public release. Its source code is on GitHub under the GPL-3.0 licence.

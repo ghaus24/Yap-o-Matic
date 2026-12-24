@@ -47,7 +47,11 @@ sealed class Updater
         {
             var pending = _manager.UpdatePendingRestart;
             if (pending != null) { _ready = pending; return; }
-            if (await _manager.CheckForUpdatesAsync() is not { } update) return;
+            if (await _manager.CheckForUpdatesAsync() is not { } update)
+            {
+                Log.Info($"Updates: {_manager.CurrentVersion} is up to date");
+                return;
+            }
             Log.Info($"Updates: downloading {update.TargetFullRelease.Version}");
             await _manager.DownloadUpdatesAsync(update);
             _ready = update.TargetFullRelease;

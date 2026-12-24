@@ -46,6 +46,16 @@ $repo = 'https://github.com/ghaus24/Yap-o-Matic'
 $token = if ($env:GH_TOKEN) { @('--token', $env:GH_TOKEN) } else { @() }
 & vpk download github --repoUrl $repo -o $releases @token
 if ($LASTEXITCODE) { Write-Host "No earlier release downloaded (none yet, or offline): this one has no delta." }
+# vpk won't pack a version that's already released. Building one again (a local build, or the workflow run
+# by hand) needs no delta, so the download is dropped.
+$feed = Join-Path $releases 'releases.win.json'
+if (Test-Path $feed) {
+    $latest = (Get-Content $feed -Raw | ConvertFrom-Json).Assets | ForEach-Object { [version]$_.Version } | Sort-Object | Select-Object -Last 1
+    if ($latest -ge [version]$version) {
+        Write-Host "$latest is already released, so this build of $version has no delta."
+        Remove-Item -Recurse -Force $releases
+    }
+}
 # The packId names the install folder, %LOCALAPPDATA%\YapOMatic: never change it, or installs stop updating.
 # The .NET 10 Desktop Runtime isn't bundled; Setup installs it when missing (Microsoft's installer asks for admin).
 & vpk pack --packId YapOMatic --packVersion $version --packTitle Yap-o-Matic --packAuthors Yap-o-Matic `
