@@ -49,9 +49,11 @@ ns.ListSpecs = {
   { key = "learnFrom", title = "Learn names from", kind = "list",
     help = "one per line: GUILD, PARTY, RAID, SAY, YELL, CHANNEL:Trade ...",
     check = { targets = "learn" },
-    desc = "People who talk in these chats are added to the names Fix misheard player names can use. It keeps the last 100 people "
-      .. "until you log out. Friends, guild members, your group and people who whisper you are always included.\n\n"
-      .. "Use the same chat names as in Channel words: GUILD, PARTY, RAID, SAY, YELL, or CHANNEL:Trade." },
+    desc = "Players who talk in these chats become names that whispers and name fixes can match. The last 100 are "
+      .. "remembered until you log out or reload.\n\n"
+      .. "Your friends, guild, group and target count anyway, whatever this list says, and so do the last 50 people "
+      .. "who whispered you, invited you or traded with you, kept apart so a busy chat can't push them out.\n\n"
+      .. "One chat per line, written as in Channel words: GUILD, PARTY, RAID, SAY, YELL or CHANNEL:Trade." },
 }
 
 local byKey = {}

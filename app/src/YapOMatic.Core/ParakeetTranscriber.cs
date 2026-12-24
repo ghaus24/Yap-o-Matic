@@ -7,8 +7,10 @@ namespace YapOMatic.Core;
 
 /// <summary>
 /// How Parakeet decodes; the defaults are what the app runs, and the developer tool's variants change
-/// them. From 0.29.0 it's greedy with 1 s of silence after the clip: on the 103 labelled recordings
-/// that took word errors from 38 % to 14 %.
+/// them. 1 s of silence after the clip since 0.29.0, which also went greedy because sherpa-onnx's beam
+/// search dropped speech. From 0.42.0 it's beam search again, on sherpa-onnx 2.0.3 where that is fixed,
+/// with the length reward: 123 of 168 labelled recordings right in chat against greedy's 119, the
+/// difference being messages greedy cut off after a pause.
 /// </summary>
 /// <param name="TailPadMs">Silence added after the clip.</param>
 /// <param name="LeadPadMs">Silence added before the clip.</param>
@@ -17,14 +19,20 @@ namespace YapOMatic.Core;
 /// <param name="Places">Hint the places in <see cref="ParakeetTranscriber.BaseHotwords"/>, not only the channel words.</param>
 /// <param name="BlankPenalty">Subtracted from "no word here" at each step: higher writes more words.</param>
 /// <param name="Gain">Scale the clip so its loudest sample is this (0 = as recorded).</param>
+/// <param name="Reward">
+/// modified_beam_search only, sherpa-onnx 2.0.2 and later: added to a reading's score for every word
+/// piece, so one that stops after a pause no longer beats the whole sentence (0 = none; their fix for
+/// beam search dropping speech on these models recommends 0.5).
+/// </param>
 public sealed record ParakeetTuning(
     int TailPadMs = 1000,
     int LeadPadMs = 0,
-    string Method = "greedy_search",
+    string Method = "modified_beam_search",
     int Paths = 4,
     bool Places = true,
     float BlankPenalty = 0,
-    float Gain = 0)
+    float Gain = 0,
+    float Reward = 0.5f)
 {
     /// <summary>"tail=500,paths=8,method=greedy_search": any of the parameters, by short name.</summary>
     public static ParakeetTuning Parse(string text)
@@ -43,7 +51,8 @@ public sealed record ParakeetTuning(
                 "places" => t with { Places = value is "1" or "true" },
                 "blank" => t with { BlankPenalty = f() },
                 "gain" => t with { Gain = f() },
-                _ => throw new FormatException($"Unknown Parakeet setting \"{key}\" (tail, lead, method, paths, places, blank, gain)"),
+                "reward" => t with { Reward = f() },
+                _ => throw new FormatException($"Unknown Parakeet setting \"{key}\" (tail, lead, method, paths, places, blank, gain, reward)"),
             };
         }
         return t;
@@ -53,8 +62,8 @@ public sealed record ParakeetTuning(
 /// <summary>
 /// NVIDIA Parakeet TDT 0.6B v3 (int8) through sherpa-onnx, on the CPU. Spelling hints are hotwords:
 /// sherpa boosts their word pieces while decoding, given fresh with each dictation's stream. Only beam
-/// search uses them, and the app decodes greedily (<see cref="ParakeetTuning"/>), so in the app the
-/// names reach chat through the addon's matching, not the engine.
+/// search uses them, which is what the app runs (<see cref="ParakeetTuning"/>); they bring few names
+/// (1-2 game terms of 25), so names still reach chat mostly through the addon's matching.
 /// </summary>
 public sealed class ParakeetTranscriber : ISpeechEngine
 {
@@ -123,9 +132,12 @@ public sealed class ParakeetTranscriber : ISpeechEngine
             File.WriteAllLines(vocab, VocabLines(File.ReadLines(tokens)));
 
         var c = new OfflineRecognizerConfig();
-        c.ModelConfig.Transducer.Encoder = Path.Combine(directory, Files[0]);
-        c.ModelConfig.Transducer.Decoder = Path.Combine(directory, Files[1]);
-        c.ModelConfig.Transducer.Joiner = Path.Combine(directory, Files[2]);
+        // The app's files are the int8 export; a folder with the full-precision one (encoder.onnx ...,
+        // for the developer tool's) is taken as it is.
+        string Model(int i) => File.Exists(Path.Combine(directory, Files[i])) ? Path.Combine(directory, Files[i]) : Path.Combine(directory, Files[i].Replace(".int8", ""));
+        c.ModelConfig.Transducer.Encoder = Model(0);
+        c.ModelConfig.Transducer.Decoder = Model(1);
+        c.ModelConfig.Transducer.Joiner = Model(2);
         c.ModelConfig.Tokens = tokens;
         c.ModelConfig.ModelType = "nemo_transducer";
         c.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
@@ -138,7 +150,7 @@ public sealed class ParakeetTranscriber : ISpeechEngine
         var handle = Native.SherpaOnnxCreateOfflineRecognizer(ref c);
         if (handle == IntPtr.Zero) throw new InvalidOperationException($"Couldn't load the Parakeet model from {directory}.");
 
-        var t = new ParakeetTranscriber(handle, Path.Combine(directory, Files[0]), boost, tuning) { _hotwords = Hotwords(words, boost, tuning.Places) };
+        var t = new ParakeetTranscriber(handle, Model(0), boost, tuning) { _hotwords = Hotwords(words, boost, tuning.Places) };
         t.Decode(new float[SileroVad.SampleRate]); // the first pass is slower; pay it now
         return t;
     }
@@ -202,11 +214,13 @@ public sealed class ParakeetTranscriber : ISpeechEngine
     string Decode(float[] samples)
     {
         // Never empty: the base hotwords are always there. Only beam search takes them: a greedy
-        // recognizer given hotwords crashes the process (sherpa-onnx 2.0.1).
+        // recognizer given hotwords crashed the process (sherpa-onnx 2.0.1).
         var p = _tuning.Method == "modified_beam_search"
             ? Native.SherpaOnnxCreateOfflineStreamWithHotwords(_recognizer, Encoding.UTF8.GetBytes(_hotwords + "\0"))
             : Native.SherpaOnnxCreateOfflineStream(_recognizer);
         using var stream = new OfflineStream(p);
+        if (_tuning.Reward != 0 && _tuning.Method == "modified_beam_search")
+            Native.SherpaOnnxOfflineStreamSetOption(p, "length_reward"u8.ToArray().Append((byte)0).ToArray(), Encoding.UTF8.GetBytes(_tuning.Reward.ToString(CultureInfo.InvariantCulture) + "\0"));
         stream.AcceptWaveform(SileroVad.SampleRate, Prepare(samples));
         Native.SherpaOnnxDecodeOfflineStream(_recognizer, p);
         return stream.Result.Text;
@@ -247,6 +261,7 @@ public sealed class ParakeetTranscriber : ISpeechEngine
         [DllImport(Dll)] public static extern void SherpaOnnxDestroyOfflineRecognizer(IntPtr recognizer);
         [DllImport(Dll)] public static extern IntPtr SherpaOnnxCreateOfflineStreamWithHotwords(IntPtr recognizer, byte[] hotwordsUtf8);
         [DllImport(Dll)] public static extern IntPtr SherpaOnnxCreateOfflineStream(IntPtr recognizer);
+        [DllImport(Dll)] public static extern void SherpaOnnxOfflineStreamSetOption(IntPtr stream, byte[] keyUtf8, byte[] valueUtf8);
         [DllImport(Dll)] public static extern void SherpaOnnxDecodeOfflineStream(IntPtr recognizer, IntPtr stream);
     }
 }

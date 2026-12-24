@@ -16,6 +16,9 @@ public sealed class DebugRecord
     public string Text { get; set; } = "";      // after the hallucination filter
     /// <summary>Heard's words with the engine's confidence in each (Whisper, from 0.29.1); absent for Parakeet and older recordings.</summary>
     public List<HeardWord>? Words { get; set; }
+    /// <summary>Text with the term matcher's fixes written in (FixGameTerms), when it changed anything.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Matched { get; set; }
     public string? Typed { get; set; }          // what went to WoW, if anything
     public bool Ok { get; set; }
     public string Result { get; set; } = "";
@@ -65,6 +68,15 @@ public sealed class DebugLabel
     public string? Ties { get; set; }
     public string? Fixes { get; set; }
     public string? Known { get; set; }
+    /// <summary>The player's target when it was a player.</summary>
+    public string? TargetName { get; set; }
+    /// <summary>
+    /// Whom a whisper was meant for (a whisper test, /yom debug test): the right answer for the name only, with
+    /// no <see cref="Truth"/> for the rest, so it counts toward whisper-name results and not word errors.
+    /// </summary>
+    public string? Meant { get; set; }
+    /// <summary>During a whisper test, every name the whisper was matched against, for replaying the matching.</summary>
+    public List<AddonNames.KnownName>? Names { get; set; }
     /// <summary>
     /// True when the developer tool marked the clip as nothing to score (a cough, someone else talking, cut
     /// off): it has no right answer and never gets one from the addon's log. Absent otherwise.
@@ -185,6 +197,7 @@ public static partial class DebugRecordings
             Target = e.Target, Sent = e.Sent, Name = e.Name, AddonResult = e.Result, Channel = e.Channel,
             WhisperWord = e.WhisperWord, Candidates = e.Candidates is { Count: > 0 } c ? [.. c] : null,
             Ties = e.Ties, Fixes = e.Fixes, Known = e.Known,
+            TargetName = e.TargetName, Meant = e.Meant, Names = e.Names is { Count: > 0 } n ? [.. n] : null,
         };
         if (!string.IsNullOrWhiteSpace(e.Fix)) (label.Truth, label.Source) = (e.Fix.Trim(), "fix");
         else if (e.Mode == "confirm" && e.Sent is not null && e.Sent == e.Shown) (label.Truth, label.Source) = (e.Heard, "confirm");
@@ -212,6 +225,7 @@ public static partial class DebugRecordings
             if (at >= 0 && at < words.Length) meant = Key(words[at]);
         }
         else if (l.Source is "confirm" or "confirm-edited") meant = picked;
+        else if (l.Meant is { } m) meant = FirstName(m); // a whisper test: the target
         if (meant is null) return null;
 
         var heardRight = Key(heardWord) == meant;

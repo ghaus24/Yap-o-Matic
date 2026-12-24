@@ -1,6 +1,10 @@
 namespace YapOMatic.Core;
 
-public enum AddonState { NotInstalled, UpToDate, Outdated, Linked }
+/// <summary>
+/// The copy in WoW against the bundled one. Newer: a later version than this app carries (the CurseForge app
+/// updated it ahead of the app), left alone: the app never downgrades (docs/adr/0002, rule 3).
+/// </summary>
+public enum AddonState { NotInstalled, UpToDate, Outdated, Newer, Linked }
 
 /// <summary>
 /// Copies the bundled addon into &lt;flavor&gt;\Interface\AddOns\YapOMatic. A folder that is a link
@@ -11,15 +15,31 @@ public static class AddonInstaller
 {
     public const string Name = "YapOMatic";
 
+    /// <summary>
+    /// The oldest addon protocol this app works with: the installed .toc's "## X-YapOMatic-Protocol: N". Raise it
+    /// only when the commands the app types or the saved file it reads change shape (docs/adr/0002, rule 2).
+    /// </summary>
+    public const int MinProtocol = 1;
+
     public static string Target(string flavorDirectory) => Path.Combine(flavorDirectory, "Interface", "AddOns", Name);
 
     /// <summary>"## Version: 0.1.0" from the .toc, or null.</summary>
-    public static string? Version(string addonDirectory)
+    public static string? Version(string addonDirectory) => TocField(addonDirectory, "Version");
+
+    /// <summary>"## X-YapOMatic-Protocol: 1" from the .toc; null if it has none (versions before 0.39) or no .toc.</summary>
+    public static int? Protocol(string addonDirectory) =>
+        int.TryParse(TocField(addonDirectory, "X-YapOMatic-Protocol"), out var n) ? n : null;
+
+    /// <summary>The installed copy speaks an older protocol than <see cref="MinProtocol"/> (no line counts as 0).</summary>
+    public static bool BelowProtocol(string flavorDirectory) => (Protocol(Target(flavorDirectory)) ?? 0) < MinProtocol;
+
+    static string? TocField(string addonDirectory, string field)
     {
         var toc = Path.Combine(addonDirectory, Name + ".toc");
         if (!File.Exists(toc)) return null;
+        var prefix = $"## {field}:";
         return File.ReadLines(toc).Select(l => l.Trim())
-            .FirstOrDefault(l => l.StartsWith("## Version:", StringComparison.OrdinalIgnoreCase))?[11..].Trim();
+            .FirstOrDefault(l => l.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))?[prefix.Length..].Trim();
     }
 
     public static bool IsLink(string path) => new DirectoryInfo(path) is { Exists: true } d && d.LinkTarget != null;
@@ -29,7 +49,11 @@ public static class AddonInstaller
         var target = Target(flavorDirectory);
         if (IsLink(target)) return AddonState.Linked;
         if (!Directory.Exists(target) || Version(target) is not { } installed) return AddonState.NotInstalled;
-        return installed == Version(bundled) && SameFiles(bundled, target) ? AddonState.UpToDate : AddonState.Outdated;
+        var ours = Version(bundled);
+        if (installed == ours) return SameFiles(bundled, target) ? AddonState.UpToDate : AddonState.Outdated;
+        // Compared as numbers (0.10.0 > 0.9.0). A version that isn't one (a dev copy) is replaced.
+        return System.Version.TryParse(installed, out var a) && System.Version.TryParse(ours, out var b) && a > b
+            ? AddonState.Newer : AddonState.Outdated;
     }
 
     /// <summary>Replaces the installed copy with the bundled one. Refuses a linked folder.</summary>
@@ -71,6 +95,9 @@ public static class AddonInstaller
             if (!file.StartsWith(target + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
             if (File.Exists(file) && !InsideLink(target, file)) File.Delete(file);
         }
+        // 0.36.1–0.36.4 wrote where the status label is into the folder itself.
+        var placement = Path.Combine(target, "AppOverlay.lua");
+        if (File.Exists(placement)) File.Delete(placement);
         // Folders left empty, deepest first; a folder with anything else in it stays.
         foreach (var dir in Directory.EnumerateDirectories(target, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length).Append(target))
             if (!IsLink(dir) && !InsideLink(target, Path.Combine(dir, "_")) && !Directory.EnumerateFileSystemEntries(dir).Any())

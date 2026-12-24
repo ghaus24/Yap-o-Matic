@@ -21,7 +21,7 @@
 
   <!-- CUDA 13 runtime DLLs for the Whisper integration test, from the app's first-run download. -->
   <ItemGroup>
-    <None Include="$(LOCALAPPDATA)\YapOMatic\cuda\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(APPDATA)\YapOMatic\cuda\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

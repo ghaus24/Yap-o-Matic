@@ -4,7 +4,7 @@ public static class ModelLocator
 {
     /// <summary>
     /// Finds the folder containing <paramref name="requiredFile"/>: the configured folder if set,
-    /// else the first-run download folder (%LOCALAPPDATA%\YapOMatic\models). Dev builds use it too.
+    /// else the first-run download folder (%APPDATA%\YapOMatic\models). Dev builds use it too.
     /// </summary>
     public static string? FindModelsDirectory(string? configured, string requiredFile)
     {

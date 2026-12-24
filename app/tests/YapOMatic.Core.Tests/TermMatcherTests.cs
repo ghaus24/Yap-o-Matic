@@ -144,4 +144,16 @@ public class TermMatcherTests
         Assert.Empty(matcher.Match(heard, places: new(Extra: 0.5)));         // "doing" is no place word on its own
     }
 
+    static readonly Lazy<TermMatcher> Shipped = new(() => TermMatcher.LoadForChat(TermMatcher.ShippedFolder));
+
+    [Theory]
+    [InlineData("Party, are you in Mogor?", "Party, are you in Mulgore?")]
+    [InlineData("Say, I'm Endurotar.", "Say, I'm in Durotar.")]
+    [InlineData("Guild, good luck and luck Modan.", "Guild, good luck and Loch Modan.")]
+    [InlineData("Say, that's a beautiful raptor.", "Say, that's a beautiful raptor.")] // not the spell Rupture
+    [InlineData("Party, void tank, woot woot.", "Party, void tank, woot woot.")]      // not Duskwood
+    [InlineData("Guild, welcome Dread Durst.", "Guild, welcome Dread Durst.")]        // a name, not Dream Dust
+    public void The_shipped_lists_fix_chat_as_measured(string heard, string sent) =>
+        Assert.Equal(sent, Shipped.Value.Correct(heard, [], skip: 1));
+
 }

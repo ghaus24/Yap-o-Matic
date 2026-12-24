@@ -108,6 +108,45 @@ public class DebugRecordingsTests : IDisposable
     }
 
     [Fact]
+    public void ParseDebugLog_reads_a_whisper_test()
+    {
+        var e = Assert.Single(AddonNames.ParseDebugLog("""
+            YapOMaticDebug = {
+            ["log"] = {
+            {
+            ["heard"] = "Whisper how we, test",
+            ["at"] = 1762700000,
+            ["mode"] = "confirm",
+            ["result"] = "discarded",
+            ["target"] = "WHISPER:Cow Pie",
+            ["targetName"] = "Howie Doodle",
+            ["meant"] = "Howie Doodle",
+            ["names"] = {
+            "Howie Doodle", -- [1]
+            "Cow Pie", -- [2]
+            },
+            ["namesFrom"] = {
+            "target", -- [1]
+            "channel", -- [2]
+            },
+            }, -- [1]
+            },
+            }
+            """));
+        Assert.Equal("Howie Doodle", e.TargetName);
+        Assert.Equal("Howie Doodle", e.Meant);
+        Assert.Equal([new("Howie Doodle", "target"), new AddonNames.KnownName("Cow Pie", "channel")], e.Names!);
+
+        var label = DebugRecordings.Label(e with { WhisperWord = "how" });
+        Assert.Null(label.Truth); // the name only: no right answer for the words
+        Assert.Equal("Howie Doodle", label.Meant);
+        Assert.Equal(2, label.Names!.Count);
+        label.Candidates = [new("Cow Pie", 1, "channel"), new("Howie Doodle", 2, "target")];
+        Assert.Equal("misheard, but matched someone else: Howie Doodle was candidate #2 (distance 2, target)",
+            DebugRecordings.WhisperCause(new DebugRecord { Typed = "Whisper how we, test", Label = label }));
+    }
+
+    [Fact]
     public void ParseDebugLog_without_a_log_or_with_broken_lua_is_empty()
     {
         Assert.Empty(AddonNames.ParseDebugLog("YapOMaticDB = {\n}\n"));

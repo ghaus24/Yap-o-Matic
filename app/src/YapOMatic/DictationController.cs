@@ -61,6 +61,7 @@ sealed class DictationController : IDisposable
         _mic.Frame += OnFrame;
         _mic.Failed += ex => _ui.Post(_ => FailCapture(ex), null);
         WatchSavedFiles();
+        LoadTermsIfOn();
     }
 
     /// <summary>Applies reloaded settings; takes effect from the next dictation.</summary>
@@ -69,6 +70,57 @@ sealed class DictationController : IDisposable
         _settings = settings;
         _delivery = delivery;
         WatchSavedFiles();
+        LoadTermsIfOn();
+    }
+
+    // Fix game names (beta): the term matcher and the addon's Parse.lua, which says where the message
+    // starts (the channel word and a whisper's name are never fixed). Loaded once, the first time it's on.
+    Task<(TermMatcher Matcher, AddonLua Addon)?>? _terms;
+
+    void LoadTermsIfOn()
+    {
+        if (!_settings.FixGameTerms || _terms is not null) return;
+        _terms = Task.Run<(TermMatcher, AddonLua)?>(() =>
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                var matcher = TermMatcher.LoadForChat(TermMatcher.ShippedFolder);
+                var addon = new AddonLua(Path.Combine(AppContext.BaseDirectory, "addon", "YapOMatic", "Parse.lua"));
+                Log.Info($"Fix game names: term matcher loaded in {sw.ElapsedMilliseconds} ms");
+                return (matcher, addon);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Fix game names: couldn't load the term matcher", ex);
+                return null;
+            }
+        });
+    }
+
+    /// <summary>The text with misheard game names fixed, when that's on and the player speaks English.</summary>
+    async Task<string> FixGameTermsAsync(string text)
+    {
+        if (!_settings.FixGameTerms || !_settings.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return text;
+        LoadTermsIfOn();
+        if (await _terms! is not { } terms) return text;
+        var hints = _hints;
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            // One dictation at a time, so the addon's Lua (not thread-safe) is never run twice at once.
+            var proposals = await Task.Run(() => terms.Matcher.ChatProposals(text, hints, terms.Addon.PrefixWords(text)));
+            if (proposals.Count == 0) return text;
+            var fixedText = TermMatcher.Apply(text, proposals);
+            Log.Info($"Fix game names ({sw.ElapsedMilliseconds} ms): " +
+                     string.Join("; ", proposals.Select(p => $"\"{p.Heard}\" to \"{p.Written}\" ({p.Kind}, {p.Distance:0.##} away)")));
+            return fixedText;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Fix game names failed; sending the text as heard", ex);
+            return text;
+        }
     }
 
     TaskCompletionSource? _idle;
@@ -309,6 +361,13 @@ sealed class DictationController : IDisposable
             }
             Log.Info($"Transcribed ({why}, speech {speechMs} ms, clip {clip.Length * 1000 / SileroVad.SampleRate} ms, " +
                      $"{_transcriber.Name.ToLowerInvariant()} {sw.ElapsedMilliseconds} ms, end-to-stop {_sinceStop.ElapsedMilliseconds} ms): \"{text}\"");
+
+            if (text.Length > 0)
+            {
+                var heardText = text;
+                text = await FixGameTermsAsync(text);
+                if (rec is not null && text != heardText) rec.Matched = text;
+            }
 
             if (text.Length == 0)
             {

@@ -3,8 +3,12 @@
 -- are saved for the app (ns.ExportKnown).
 local _, ns = ...
 
-local MAX_SPEAKERS = 100
-local speakers = {} -- most recent first: { name = "Thrall-Realm", from = "CHANNEL:Trade" }
+-- Two lists, most recent first ({ name = "Thrall-Realm", from = "CHANNEL:Trade" }): people talking in the chats
+-- under Learn names from, and people who did something to us (whispers, invites, duels, trades, leaving the
+-- group). Apart, so a busy Trade chat can't push out someone who whispered you a while ago.
+local MAX_SPEAKERS, MAX_CONTACTS = 100, 50
+local speakers, contacts = {}, {}
+local INTERACTED -- which `from`s are contacts; set below
 
 -- Chat payloads can be secret values on this client (e.g. in instances); skip those.
 local function plain(v)
@@ -15,11 +19,13 @@ end
 local function remember(name, from)
   name = plain(name)
   if not name then return end
-  for i, s in ipairs(speakers) do
-    if s.name == name then table.remove(speakers, i); break end
+  local list, max = speakers, MAX_SPEAKERS
+  if INTERACTED[from] then list, max = contacts, MAX_CONTACTS end
+  for i, s in ipairs(list) do
+    if s.name == name then table.remove(list, i); break end
   end
-  table.insert(speakers, 1, { name = name, from = from })
-  if #speakers > MAX_SPEAKERS then speakers[#speakers] = nil end
+  table.insert(list, 1, { name = name, from = from })
+  if #list > max then list[#list] = nil end
 end
 
 -- Event -> the learnFrom entry it counts as ("CHANNEL" is resolved per message).
@@ -38,7 +44,7 @@ local INTERACTIONS = {
   PARTY_INVITE_REQUEST = "invite", GUILD_INVITE_REQUEST = "guild invite",
   DUEL_REQUESTED = "duel", TRADE_REQUEST = "trade",
 }
-local INTERACTED = { WHISPER = true, LEFT_GROUP = true }
+INTERACTED = { WHISPER = true, LEFT_GROUP = true }
 for _, kind in pairs(INTERACTIONS) do INTERACTED[kind:upper()] = true end
 
 -- On Forever UnitName's realm slot holds the surname; rosters, chat and Battle.net already
@@ -152,13 +158,20 @@ local function addGuild(add)
   for i = 1, GetNumGuildMembers() do add((GetGuildRosterInfo(i)), "guild") end
 end
 
--- Every known name, most likely first, without duplicates; from[name] says where it came from.
+-- The current target's name ("First Surname") when it's a player, else nil: the debug log's whisper test
+-- takes it as whom a whisper was meant for.
+function ns.TargetName()
+  if UnitIsPlayer and UnitIsPlayer("target") then return plain(join(UnitName("target"))) end
+end
+
+-- Every known name, most likely first, without duplicates (however a list capitalizes it: a nickname
+-- typed "MoMana" is the game's "Momana"); from[name] says where it came from.
 -- Each source is read under pcall: one API failing must not stop the dictation.
 function ns.KnownNames()
   local list, seen, from = {}, {}, {}
   local function add(name, source)
     name = plain(name)
-    if name and not seen[name] then seen[name] = true; list[#list + 1] = name; from[name] = source end
+    if name and not seen[name:lower()] then seen[name:lower()] = true; list[#list + 1] = name; from[name] = source end
   end
   local function source(label, fn)
     local ok, err = pcall(fn)
@@ -175,9 +188,7 @@ function ns.KnownNames()
   for _, n in ipairs(db.names or {}) do add(n, "your list") end
   for _, n in pairs(db.nicknames or {}) do add(n, "nickname") end
   -- Whispers, invites, duels, trades and those who just left the group, most recent first.
-  for _, s in ipairs(speakers) do
-    if INTERACTED[s.from] then add(s.name, (s.from:lower():gsub("_", " "))) end
-  end
+  for _, s in ipairs(contacts) do add(s.name, (s.from:lower():gsub("_", " "))) end
   source("friends", function() addFriends(add) end)
   source("battle.net", function() addBattleNet(add) end)
   source("guild", function() addGuild(add) end)

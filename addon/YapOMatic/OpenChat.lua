@@ -11,6 +11,12 @@ local addonName, ns = ...
 -- does), so chat never opened (seen with a key logger, 2026-11-24). The app checks the key against its
 -- Discord key and keeps to Enter if they're the same.
 ns.OpenKey = "ALT-CTRL-SHIFT-F7"
+-- The app presses these for the talk key while the confirm box waits: once to send it, twice to drop it
+-- (ns.ConfirmKey). Caught by the box itself, by a key binding when no text box has the keyboard, by the chat
+-- boxes, and by any other text box that has the keyboard while the confirm box is up. Harmless anywhere
+-- else: they type nothing, and with no box there's nothing to send.
+ns.SendKey = "ALT-CTRL-SHIFT-F8"
+ns.DropKey = "ALT-CTRL-SHIFT-F9"
 local BUTTON = "YapOMaticOpenChat"
 local ACTION = "CLICK " .. BUTTON .. ":LeftButton"
 local ASIDE_WAIT = 3 -- seconds: text set aside comes back this long after the app's last line, /yap or not
@@ -20,10 +26,13 @@ local notes = {} -- what binding said, for /yom openkey
 local aside      -- what you were typing: { text, chatType, tellTarget, channelTarget, box, due }
 local typed = {} -- each chat box's text as of its last change, to see what a paste inserted
 local hooked, hookedCount = {}, 0
+local other = {} -- text boxes that aren't chat's: only the send and drop keys there
 -- Modifiers as the chat box saw them: the app presses and releases the whole chord at once, so by the
 -- time the box handles F7 the live state can already read as released (TypeWhisper found the same).
 local mods = { ctrl = false, alt = false, shift = false }
 local MODS = { LCTRL = "ctrl", RCTRL = "ctrl", LALT = "alt", RALT = "alt", LSHIFT = "shift", RSHIFT = "shift" }
+
+local opening = false -- the addon itself is opening chat (for the app's line, or your text coming back), not you
 
 local function db() return ns.GetDB() end
 local function trace(text) if db() and db().debug then ns.Say("open-chat key: " .. text) end end
@@ -35,11 +44,14 @@ local function readable(key)
   return (key:gsub("ALT%-CTRL%-SHIFT%-", "Ctrl+Alt+Shift+"))
 end
 
-local function isChord(key)
-  if not bound or key ~= bound:match("([^%-]+)$") then return false end
+-- key (as a box's OnKeyDown has it, "F7") with the chord's modifiers down: chord "ALT-CTRL-SHIFT-F7".
+local function pressed(chord, key)
+  if not chord or key ~= chord:match("([^%-]+)$") then return false end
   local function down(name, live) return mods[name] or (live ~= nil and live() and true) or false end
   return down("ctrl", IsControlKeyDown) and down("alt", IsAltKeyDown) and down("shift", IsShiftKeyDown)
 end
+
+local function isChord(key) return pressed(bound, key) end
 
 ---------------------------------------------------------------------------------------------
 -- Setting text aside and putting it back.
@@ -90,7 +102,13 @@ local function putBack(a)
   local eb = open or a.box
   -- A whisper window closed since: the main chat box, on the same channel.
   if eb.chatFrame and eb.chatFrame.IsShown and not eb.chatFrame:IsShown() and ChatFrame1EditBox then eb = ChatFrame1EditBox end
-  if not open then eb = activate(eb) end
+  if not open then
+    opening = true
+    local ok, got = pcall(activate, eb)
+    opening = false
+    if not ok then error(got, 0) end
+    eb = got
+  end
   eb:SetAttribute("chatType", a.chatType)
   eb:SetAttribute("tellTarget", a.tellTarget)
   eb:SetAttribute("channelTarget", a.channelTarget)
@@ -101,28 +119,71 @@ local function putBack(a)
   trace("put back " .. quote(a.text))
 end
 
--- Chat opens again with the text set aside. While the confirm box is up it keeps the keyboard, so Enter
--- still sends what's in it; the text comes back when that box closes (sent or discarded).
+-- Chat opens again with the text set aside, even with a message waiting in the confirm box: that box doesn't
+-- take the keyboard, so you carry on typing.
 function ns.RestoreAside()
-  if not aside or (ns.ConfirmShown and ns.ConfirmShown()) then return end
+  if not aside or (ns.ConfirmBox and ns.ConfirmBox:HasFocus() == true) then return end
   local a = aside
   aside = nil
   local ok, err = pcall(putBack, a)
   if not ok then ns.Say("|cffff5555couldn't reopen chat (" .. tostring(err) .. "). What you were typing:|r " .. a.text) end
 end
 
+---------------------------------------------------------------------------------------------
+-- Another addon's text box with the keyboard: a whisper window of its own (EnhanceQoL's, for one). The
+-- app's line would be pasted there and sent as it is, "/yap Say, hi" whispered to whoever the window is
+-- for. Key bindings don't fire in it, so the box itself hands the keyboard to chat, keeping its text, and
+-- gets it back once /yap is done (unless chat came back with your own text, or you've clicked elsewhere).
+
+local lent, lentDue -- that box, and when it gets the keyboard back if no /yap comes
+
+local function giveBack()
+  local eb = lent
+  if not eb or (ns.ConfirmBox and ns.ConfirmBox:HasFocus() == true) then return end
+  lent = nil
+  if ns.OpenChatBox() or (GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()) then return end
+  if eb.IsVisible and not eb:IsVisible() then return end
+  eb:SetFocus()
+  trace("gave the keyboard back to the other text box")
+end
+
+local function lendLater()
+  lentDue = GetTime() + ASIDE_WAIT
+  C_Timer.After(ASIDE_WAIT, function()
+    if lent and GetTime() >= lentDue - 0.05 then giveBack() end
+  end)
+end
+
+local openChat
+local function lend(eb)
+  lent = eb
+  eb:ClearFocus()
+  openChat()
+  lendLater()
+  trace("took the keyboard from another addon's text box")
+end
+
 -- Core: /yap has handled a dictation (its own chat-box closing runs first, on the same next frame).
-function ns.YapDone() if aside then C_Timer.After(0, ns.RestoreAside) end end
+function ns.YapDone()
+  if aside then C_Timer.After(0, ns.RestoreAside) end
+  if lent then C_Timer.After(0, giveBack) end
+end
 -- Core: a "/yap+" part came; the next part follows, so the text stays aside a while longer.
-function ns.YapPart() if aside then touch() end end
+function ns.YapPart()
+  if aside then touch() end
+  if lent then lendLater() end
+end
 -- Core: the confirm box closed.
-function ns.ConfirmHidden() if aside then C_Timer.After(0, ns.RestoreAside) end end
+function ns.ConfirmHidden()
+  if aside then C_Timer.After(0, ns.RestoreAside) end
+  if lent then C_Timer.After(0, giveBack) end
+end
 
 ---------------------------------------------------------------------------------------------
 -- The key, outside a chat box (a key binding) and inside one (the box's own key handler: while a chat
 -- box has the keyboard, key bindings don't fire).
 
-local function openChat()
+local function openChatNow()
   local eb = ns.OpenChatBox()
   if eb then
     -- Open but without the keyboard (IM-style chat, a controller): same as inside it, then focus it.
@@ -136,6 +197,47 @@ local function openChat()
   trace("opened chat")
 end
 
+function openChat()
+  opening = true
+  local ok, err = pcall(openChatNow)
+  opening = false
+  if not ok then error(err, 0) end
+end
+
+-- Your own Enter (chat opening empty) while a message waits in the confirm box: the box takes the keyboard so
+-- you can change the text, and chat closes again. Not when the addon opens chat itself, and not with text
+-- already in chat ("/" or something you'd typed): then you meant chat. On the next frame, once WoW has finished
+-- opening it.
+local function deactivate(eb)
+  local f = ChatEdit_DeactivateChat or (ChatFrameUtil and ChatFrameUtil.DeactivateChat)
+  if f then f(eb) end
+  if eb.HasFocus and eb:HasFocus() and eb.ClearFocus then eb:ClearFocus() end
+end
+
+local function editInstead(eb)
+  if opening or not (ns.ConfirmWaiting and ns.ConfirmWaiting()) then return end
+  C_Timer.After(0, function()
+    local box = ns.ConfirmBox
+    if not (ns.ConfirmWaiting and ns.ConfirmWaiting()) or box:HasFocus() == true then return end
+    if (eb:GetText() or "") ~= "" then return end
+    deactivate(eb)
+    box:SetFocus()
+    trace("Enter with a message waiting: the confirm box has the keyboard")
+  end)
+end
+
+-- The send and drop keys when no text box has the keyboard: key bindings, like the open-chat key's.
+local function keyButton(name, send)
+  local b = CreateFrame("Button", name, UIParent)
+  b:RegisterForClicks("AnyDown")
+  b:SetScript("OnClick", function()
+    local ok, err = pcall(ns.ConfirmKey, send)
+    if not ok then ns.Say("|cffff5555" .. (send and "send" or "drop") .. " key failed: " .. tostring(err) .. "|r") end
+  end)
+end
+keyButton("YapOMaticSend", true)
+keyButton("YapOMaticDrop", false)
+
 local button = CreateFrame("Button", BUTTON, UIParent)
 button:RegisterForClicks("AnyDown")
 button:SetScript("OnClick", function()
@@ -145,8 +247,12 @@ end)
 
 local function onKeyDown(eb, key)
   if MODS[key] then mods[MODS[key]] = true; return end
+  if pressed(ns.SendKey, key) then ns.ConfirmKey(true); return end
+  if pressed(ns.DropKey, key) then ns.ConfirmKey(false); return end
   if not isChord(key) then return end
-  if eb == ns.ConfirmBox then
+  if other[eb] then
+    lend(eb)
+  elseif eb == ns.ConfirmBox then
     -- The confirm box has the keyboard: chat takes it, so the app's Enter can't send what's in the box.
     openChat()
   elseif not setAside(eb, eb:GetText()) then
@@ -157,19 +263,59 @@ end
 -- Safety net for a key the box didn't recognise as the chord: the app's "/yap" line pasted into what you
 -- were typing ("brb/yap Guild, hi") would go out as one ordinary message. Seen as a paste that inserts a
 -- line starting "/yap" into text that was there before.
-local function onTextChanged(eb)
-  local before, text = typed[eb] or "", eb:GetText() or ""
-  typed[eb] = text
-  if not before:find("%S") then return end
+local function insertedText(before, text)
   local p = 0
   while p < #before and p < #text and before:byte(p + 1) == text:byte(p + 1) do p = p + 1 end
   local s = 0
   while s < #before - p and s < #text - p and before:byte(#before - s) == text:byte(#text - s) do s = s + 1 end
-  local inserted = text:sub(p + 1, #text - s)
+  return text:sub(p + 1, #text - s)
+end
+
+local function onTextChanged(eb)
+  local before, text = typed[eb] or "", eb:GetText() or ""
+  typed[eb] = text
+  if not before:find("%S") then return end
+  local inserted = insertedText(before, text)
   if not inserted:find("^/yap%+? ") then return end
   setAside(eb, before)
   typed[eb] = inserted
   eb:SetText(inserted)
+end
+
+-- The same net in another addon's box that missed the key: the line is taken out (the box keeps what it
+-- had) and goes into chat instead, where the app's Enter runs it.
+local function onOtherTextChanged(eb)
+  local before, text = typed[eb] or "", eb:GetText() or ""
+  typed[eb] = text
+  local inserted = insertedText(before, text)
+  if not inserted:find("^/yap%+? ") then return end
+  typed[eb] = before
+  eb:SetText(before)
+  lend(eb)
+  local chat = ns.OpenChatBox()
+  if chat then
+    typed[chat] = inserted
+    chat:SetText(inserted)
+  end
+end
+
+-- And in the confirm box, should your Enter have handed it the keyboard just as the app opened chat with a
+-- plain Enter (its fallback when the open-chat key isn't bound): the app's line goes into chat, where its
+-- next Enter runs it, not out with your waiting message.
+local function onConfirmTextChanged(eb)
+  local text = eb:GetText() or ""
+  local at = text:find("/yap%+? ")
+  if not at then return end
+  local before, inserted = text:sub(1, at - 1), text:sub(at)
+  eb:SetText(before)
+  eb:ClearFocus()
+  openChat()
+  local chat = ns.OpenChatBox()
+  if chat then
+    typed[chat] = inserted
+    chat:SetText(inserted)
+  end
+  trace("the app's line went into the confirm box; moved it to chat")
 end
 
 local function guarded(fn)
@@ -179,15 +325,18 @@ local function guarded(fn)
   end
 end
 
-local function listen(eb)
+local function listen(eb, notChat)
   if type(eb) ~= "table" or hooked[eb] or not eb.HookScript then return end
   hooked[eb] = true
+  other[eb] = notChat or nil
   hookedCount = hookedCount + 1
   eb:HookScript("OnKeyDown", guarded(onKeyDown))
   eb:HookScript("OnKeyUp", function(_, key) if MODS[key] then mods[MODS[key]] = false end end)
   -- Releases that happen elsewhere never reach this box.
   eb:HookScript("OnEditFocusLost", function() mods.ctrl, mods.alt, mods.shift = false, false, false end)
-  if eb ~= ns.ConfirmBox then eb:HookScript("OnTextChanged", guarded(onTextChanged)) end
+  if eb == ns.ConfirmBox then eb:HookScript("OnTextChanged", guarded(onConfirmTextChanged)); return end
+  typed[eb] = eb.GetText and eb:GetText() or ""
+  eb:HookScript("OnTextChanged", guarded(notChat and onOtherTextChanged or onTextChanged))
 end
 
 local function listenAll()
@@ -234,17 +383,29 @@ local function bind()
       if ClearOverrideBindings then ClearOverrideBindings(owner) end
     end
   end
+  -- The send and drop keys: bound whatever the open-chat key does.
+  for _, k in ipairs({ { ns.SendKey, "YapOMaticSend" }, { ns.DropKey, "YapOMaticDrop" } }) do
+    local ok, err = pcall(SetOverrideBindingClick, owner, true, k[1], k[2], "LeftButton")
+    if not ok then notes[#notes + 1] = readable(k[1]) .. " wasn't taken (" .. tostring(err) .. ")" end
+  end
   record()
 end
 
 -- Whisper windows add chat boxes later: each is picked up when it's activated, or failing that the first
 -- time it has the keyboard.
-local function pickUp(eb) if not hooked[eb] then listen(eb) end end
+local function pickUp(eb)
+  if not hooked[eb] then listen(eb) end
+  local ok, err = pcall(editInstead, eb)
+  if not ok then trace(tostring(err)) end
+end
 if ChatEdit_ActivateChat then hooksecurefunc("ChatEdit_ActivateChat", pickUp) end
 if ChatFrameUtil and ChatFrameUtil.ActivateChat then hooksecurefunc(ChatFrameUtil, "ActivateChat", pickUp) end
 owner:SetScript("OnUpdate", function()
   local f = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
-  if f and not hooked[f] and f.GetAttribute and f:GetAttribute("chatType") then listen(f) end
+  if not f or hooked[f] then return end
+  if f.GetAttribute and f:GetAttribute("chatType") then listen(f)
+  -- Another addon's text box: the open-chat key hands chat the keyboard, and the send and drop keys work there.
+  elseif f.IsObjectType and f:IsObjectType("EditBox") then listen(f, true) end
 end)
 
 -- The app sees the key WoW last wrote to disk, read at login before bind() records the new one. When

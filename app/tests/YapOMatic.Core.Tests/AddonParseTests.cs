@@ -59,6 +59,8 @@ public class AddonParseTests
         ScrollUtil = { RegisterScrollBoxWithScrollBar = function() end, AddManagedScrollBarVisibilityBehavior = function() end }
         function CreateFrame(kind, name, parent, template)
           local f = frame(); AllFrames[#AllFrames + 1] = f
+          f.parent = parent
+          if name then _G[name] = f end
           if kind == "EditBox" and not ConfirmBox then ConfirmBox = f end
           if template == "ScrollingEditBoxTemplate" then
             f.GetEditBox = function(self) return self end

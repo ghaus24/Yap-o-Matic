@@ -1,12 +1,12 @@
-# Builds the installer dist\Yap-o-Matic-<version>.exe from the published folder dist\YapOMatic.
-# Needs the .NET 10 Desktop Runtime on the PC (the installer fetches it). Models and NVIDIA's CUDA DLLs are not included;
+# Builds the Velopack release in dist\Releases (installer and update packages) from the published folder
+# dist\YapOMatic. Needs the .NET 10 Desktop Runtime on the PC (the installer fetches it). Models and NVIDIA's CUDA DLLs are not included;
 # the app downloads them on first run. The addon is included; the app installs it.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $project = Join-Path $root 'app\src\YapOMatic\YapOMatic.csproj'
 $version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-$tocVersion = (Select-String -Path (Join-Path $root 'addon\YapOMatic\YapOMatic.toc') -Pattern '^## Version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
-if ($version -ne $tocVersion) { throw "App version $version and addon version $tocVersion differ; bump both." }
+# The addon's version against the app's (docs/adr/0002, rule 6).
+& (Join-Path $PSScriptRoot 'check-addon-version.ps1') -Root $root
 
 $out = Join-Path $root "dist\YapOMatic"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -35,11 +35,22 @@ $onnxNotices = Join-Path $packages "microsoft.ml.onnxruntime\$onnxVersion\ThirdP
 if (-not (Test-Path $onnxNotices)) { throw "ONNX Runtime's notices not found at $onnxNotices" }
 Copy-Item $onnxNotices (Join-Path $out 'ThirdPartyNotices-OnnxRuntime.txt')
 
-# The installer (installer\YapOMatic.iss), with Inno Setup 6: winget install --id JRSoftware.InnoSetup -e
-$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
-    Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $iscc) { throw "Inno Setup 6 not found, so there's no installer. The app itself is in $out." }
-& $iscc /Q "/DMyVersion=$version" (Join-Path $root 'installer\YapOMatic.iss')
-if ($LASTEXITCODE) { throw "installer build failed" }
-$setup = Join-Path $root "dist\Yap-o-Matic-$version.exe"
-Write-Host "Built $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB)"
+# The Velopack release in dist\Releases: YapOMatic-win-Setup.exe for new installs, and the packages and
+# releases.win.json the installed app updates from. With the previous release downloaded first, the update
+# is a delta (only what changed). vpk: dotnet tool install -g vpk --version <the Velopack package's version>
+$vpk = Get-Command vpk -ErrorAction SilentlyContinue
+if (-not $vpk) { throw "vpk not found, so there's no installer. The app itself is in $out." }
+$releases = Join-Path $root 'dist\Releases'
+if (Test-Path $releases) { Remove-Item -Recurse -Force $releases }
+$repo = 'https://github.com/ghaus24/Yap-o-Matic'
+$token = if ($env:GH_TOKEN) { @('--token', $env:GH_TOKEN) } else { @() }
+& vpk download github --repoUrl $repo -o $releases @token
+if ($LASTEXITCODE) { Write-Host "No earlier release downloaded (none yet, or offline): this one has no delta." }
+# The packId names the install folder, %LOCALAPPDATA%\YapOMatic: never change it, or installs stop updating.
+# The .NET 10 Desktop Runtime isn't bundled; Setup installs it when missing (Microsoft's installer asks for admin).
+& vpk pack --packId YapOMatic --packVersion $version --packTitle Yap-o-Matic --packAuthors Yap-o-Matic `
+    --packDir $out --mainExe YapOMatic.exe --icon (Join-Path $root 'app\src\YapOMatic\Icons\YapOMatic.ico') `
+    --runtime win-x64 --framework net10.0-x64-desktop --shortcuts StartMenuRoot --noPortable -o $releases
+if ($LASTEXITCODE) { throw "vpk pack failed" }
+$setup = Join-Path $releases 'YapOMatic-win-Setup.exe'
+Write-Host "Built $setup ($([math]::Round((Get-Item $setup).Length / 1MB)) MB) and the update packages in $releases"

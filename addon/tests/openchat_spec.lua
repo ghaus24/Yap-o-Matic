@@ -57,7 +57,8 @@ eq(chat:GetText(), "lf tank", "open unfocused: text back")
 closeAll()
 
 -- A long dictation: the parts go out one Enter at a time and the text waits for the last one (0.30.0:
--- one message auto-sent, the rest in the confirm box), and then until the confirm box is done.
+-- one message auto-sent, the rest in the confirm box). The box doesn't take the keyboard, so the text comes
+-- straight back and you carry on typing.
 Typing("half typed", "SAY") -- then 299 characters in two lines from the app, two messages
 before = #Sent
 Chord(); Advance(0.06); Paste("/yap+ " .. string.rep("word ", 48):sub(1, -2)); Advance(0.06); Enter(); Advance(0.06)
@@ -67,35 +68,52 @@ eq(chat:GetText(), "", "long: the next line goes into an empty box")
 Paste("/yap " .. string.rep("word ", 12):sub(1, -2)); Advance(0.06); Enter(); Advance(0.06)
 eq(#Sent, before + 1, "long: one message sent")
 eq(YapOMaticConfirm:IsShown(), true, "long: the rest waits in the confirm box")
-eq(Focus, ConfirmBox, "long: the confirm box keeps the keyboard")
-eq(chat:GetText(), "", "long: the text waits while the confirm box is up")
-Advance(5)
-eq(Focus, ConfirmBox, "long: still waiting after a while")
+eq(chat:GetText(), "half typed", "long: the text is back while the box waits")
+eq(Focus, chat, "long: chat has the keyboard, not the box")
+closeAll()
+-- Your Enter with nothing typed: the box takes the keyboard (chat closes again), and Enter then sends it.
 Enter(); Advance(0)
-eq(#Sent, before + 2, "long: the player's Enter sends the rest")
+eq(Focus, ConfirmBox, "long: Enter hands the box the keyboard")
+eq(ActiveBox, nil, "long: chat closed again")
+Enter(); Advance(0)
+eq(#Sent, before + 2, "long: the next Enter sends the rest")
 eq(YapOMaticConfirm:IsShown(), false, "long: confirm box done")
-eq(chat:GetText(), "half typed", "long: text back once the confirm box closes")
-eq(Focus, chat, "long: chat has the keyboard")
 closeAll()
 
--- Confirm mode: Esc discards the dictation and the text still comes back.
+-- Confirm mode: the text comes straight back, and Esc discards the dictation.
 SlashCmdList.YAPOMATICCONFIG("mode confirm")
 Typing("wait for me", "PARTY")
 before = #Sent
 Deliver({ "/yap Guild, on my way" }, "chord")
 eq(YapOMaticConfirm:IsShown(), true, "confirm: box shown")
-eq(chat:GetText(), "", "confirm: text waits")
+eq(chat:GetText(), "wait for me", "confirm: text back at once")
+eq(chat:GetAttribute("chatType"), "PARTY", "confirm: on its channel")
 ConfirmBox.scripts.OnEscapePressed(ConfirmBox); Advance(0)
 eq(#Sent, before, "confirm: nothing sent")
-eq(chat:GetText(), "wait for me", "confirm: text back after Esc")
-eq(chat:GetAttribute("chatType"), "PARTY", "confirm: on its channel")
+closeAll()
+SlashCmdList.YAPOMATICCONFIG("mode auto")
+
+-- The app falling back to a plain Enter (no open-chat key) while a box waits: that Enter opens chat, the box
+-- takes the keyboard as for yours, and the line pasted into it moves to chat, where the app's Enter runs it.
+SlashCmdList.YAPOMATICCONFIG("mode confirm")
+Deliver({ "/yap Guild, waiting" }, "chord")
+before = #Sent
+Deliver({ "/yap Guild, behind it" }, "enter")
+eq(#Sent, before, "plain Enter: nothing sent")
+eq(ConfirmBox:GetText(), "waiting", "plain Enter: the waiting message is untouched")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+eq(last().msg, "waiting", "plain Enter: the first goes first")
+eq(ConfirmBox:GetText(), "behind it", "plain Enter: the dictation waits behind it")
+ConfirmBox.scripts.OnEscapePressed(ConfirmBox)
 closeAll()
 SlashCmdList.YAPOMATICCONFIG("mode auto")
 
 -- The key while the confirm box has the keyboard: chat takes it, so the app's Enter can't send the box.
 SlashCmdList.YAPOMATICCONFIG("mode confirm")
 Deliver({ "/yap Guild, first" }, "chord")
-eq(Focus, ConfirmBox, "confirm box has the keyboard")
+eq(Focus, nil, "confirm box waits without the keyboard")
+Enter(); Advance(0)
+eq(Focus, ConfirmBox, "confirm box has the keyboard after Enter")
 before = #Sent
 Chord(); Advance(0.06)
 eq(Focus, chat, "the key moves the keyboard to chat")
@@ -103,6 +121,80 @@ eq(#Sent, before, "nothing sent from the confirm box")
 ConfirmBox.scripts.OnEscapePressed(ConfirmBox)
 closeAll()
 SlashCmdList.YAPOMATICCONFIG("mode auto")
+
+-- The app's send and drop keys (the talk key once, or twice) work on the confirm box wherever the keyboard is.
+SlashCmdList.YAPOMATICCONFIG("mode confirm")
+eq(Bindings["ALT-CTRL-SHIFT-F8"], "CLICK YapOMaticSend:LeftButton", "send key bound")
+eq(Bindings["ALT-CTRL-SHIFT-F9"], "CLICK YapOMaticDrop:LeftButton", "drop key bound")
+Deliver({ "/yap Guild, send me" }, "chord")
+eq(Focus, nil, "send key: the box waits without the keyboard")
+Chord("F8")
+eq(last().msg, "send me", "send key in the box sends it")
+eq(YapOMaticConfirm:IsShown(), false, "send key: the box closes")
+Deliver({ "/yap Guild, from the binding" }, "chord")
+ConfirmBox:ClearFocus()
+Chord("F8")
+eq(last().msg, "from the binding", "send key with no text box focused: the binding sends it")
+Deliver({ "/yap Guild, while typing" }, "chord")
+ChatEdit_ActivateChat(chat) -- the player clicks into chat while the box waits
+Typing("half a thought", "SAY")
+Chord("F8")
+eq(last().msg, "while typing", "send key while typing in chat sends the box")
+eq(chat:GetText(), "half a thought", "send key in chat: the chat text stays")
+eq(Focus, chat, "send key in chat: chat keeps the keyboard")
+closeAll()
+Deliver({ "/yap Guild, from another box" }, "chord")
+local search = CreateFrame("EditBox", "SomeAddonSearchBox")
+search.GetAttribute = function() return nil end -- not a chat box
+search:SetFocus() -- the player clicks into another addon's text box while the box waits
+YapOMaticOpenChatOwner.scripts.OnUpdate(YapOMaticOpenChatOwner) -- the next frame picks it up
+Chord("F8")
+eq(last().msg, "from another box", "send key in another addon's text box sends the box")
+eq(Focus, search, "send key in another box: that box keeps the keyboard")
+search:ClearFocus()
+Deliver({ "/yap Guild, never mind this" }, "chord")
+before = #Sent
+Chord("F9")
+eq(#Sent, before, "drop key sends nothing")
+eq(YapOMaticConfirm:IsShown(), false, "drop key closes the box")
+before = #Sent
+Chord("F8")
+eq(#Sent, before, "send key with no box does nothing")
+closeAll()
+SlashCmdList.YAPOMATICCONFIG("mode auto")
+
+-- Another addon's whisper window (EnhanceQoL's): its box isn't a chat box, key bindings don't fire in it,
+-- and its Enter whispers whatever is in it. The key hands chat the keyboard, the dictation goes where it
+-- says, and the window gets the keyboard back with its text (2026-12-05: "/yap Say, ..." was whispered).
+local whispered = {}
+local im = CreateFrame("EditBox", "SomeAddonWhisperInput")
+im.GetAttribute = function() return nil end
+im.SetText = function(self, t) self.text = t; if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, true) end end
+im.scripts.OnEnterPressed = function(self) whispered[#whispered + 1] = self:GetText(); self:SetText(""); self:ClearFocus() end
+im:Show()
+im:SetFocus()
+im:SetText("see you at")
+YapOMaticOpenChatOwner.scripts.OnUpdate(YapOMaticOpenChatOwner)
+before = #Sent
+Deliver({ "/yap Say, hello there" }, "chord")
+eq(#whispered, 0, "whisper window: nothing whispered")
+eq(#Sent, before + 1, "whisper window: the dictation is sent")
+eq(last().msg, "hello there", "whisper window: as said"); eq(last().chatType, "SAY", "whisper window: to say")
+eq(im:GetText(), "see you at", "whisper window: its text kept")
+eq(Focus, im, "whisper window: gets the keyboard back")
+-- The key missed (its modifiers lost): the pasted line is taken out of the window and run from chat.
+before = #Sent
+Chord("F7", false); Advance(0.06)
+Paste("/yap Party, net"); Advance(0.06)
+eq(im:GetText(), "see you at", "whisper window net: the line taken out")
+Enter(); Advance(0.06)
+eq(#whispered, 0, "whisper window net: nothing whispered")
+eq(last().msg, "net", "whisper window net: the dictation is sent"); eq(last().chatType, "PARTY", "whisper window net: to party")
+eq(Focus, im, "whisper window net: keyboard back")
+-- The player's own text in it is theirs to send.
+Enter()
+eq(whispered[1], "see you at", "whisper window: the player's Enter still whispers")
+closeAll()
 
 -- A box that missed the chord's modifiers: the "/yap" pasted into the text is caught and split off.
 Typing("brb", "SAY")
@@ -168,13 +260,14 @@ closeAll()
 UnknownKeys.F7 = true
 SlashCmdList.YAPOMATICCONFIG("openkey auto")
 eq(YapOMaticDB.openKey, nil, "F7 not taken: no key in the saved data")
-eq(next(Bindings), nil, "F7 not taken: nothing bound")
+eq(Bindings[KEY], nil, "F7 not taken: nothing bound")
 eq(said("Ctrl+Alt+Shift+F7 wasn't taken"), true, "/yom openkey says why")
 eq(said("Type /reload so the app sees the change."), true, "and that the app needs a /reload")
 UnknownKeys.F7 = nil
 SlashCmdList.YAPOMATICCONFIG("openkey off")
 eq(YapOMaticDB.openKey, nil, "off: nothing in the saved data")
-eq(next(Bindings), nil, "off: nothing bound")
+eq(Bindings[KEY], nil, "off: nothing bound")
+eq(Bindings["ALT-CTRL-SHIFT-F8"], "CLICK YapOMaticSend:LeftButton", "off: the send key is still bound")
 SlashCmdList.YAPOMATICCONFIG("openkey auto")
 eq(YapOMaticDB.openKey, KEY, "auto: F7 again")
 eq(YapOMaticDB.openKeyChoice, nil, "auto is the default, not saved")

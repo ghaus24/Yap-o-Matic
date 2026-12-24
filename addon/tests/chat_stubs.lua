@@ -39,8 +39,18 @@ function CreateFrame(kind, name, ...)
   f.IsShown = function(self) return self.shown == true end
   f.HookScript = hookScript
   f.SetFocus = function(self) Focus = self end
-  f.ClearFocus = function(self) if Focus == self then Focus = nil end end
+  f.ClearFocus = function(self)
+    if Focus ~= self then return end
+    Focus = nil
+    if self.scripts.OnEditFocusLost then self.scripts.OnEditFocusLost(self) end -- as WoW's edit boxes do
+  end
   f.HasFocus = function(self) return Focus == self end
+  if kind == "EditBox" then
+    f.SetText = function(self, t)
+      self.text = t
+      if self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end
+    end
+  end
   return f
 end
 
@@ -77,6 +87,7 @@ function ChatEdit_GetActiveWindow() return ActiveBox end
 function ChatEdit_ActivateChat(eb) ActiveBox = eb; eb:SetFocus() end
 function ChatFrame_OpenChat(text, chatFrame) ChatEdit_ActivateChat(ChatFrame1EditBox); ChatFrame1EditBox:SetText(text) end
 function ChatEdit_OnEscapePressed(eb) eb:SetText(""); eb:ClearFocus(); ActiveBox = nil end
+function ChatEdit_DeactivateChat(eb) eb:ClearFocus(); if ActiveBox == eb then ActiveBox = nil end end
 function ChatEdit_UpdateHeader(eb) eb.header = tostring(eb:GetAttribute("chatType")) .. " " .. tostring(eb:GetAttribute("tellTarget")) end
 function GetCurrentKeyBoardFocus() return Focus end
 function hooksecurefunc(t, name, fn)

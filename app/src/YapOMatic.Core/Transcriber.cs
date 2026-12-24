@@ -43,7 +43,7 @@ public sealed class Transcriber : ISpeechEngine
     }
 
     readonly Model _model;
-    readonly string _language;
+    string _language;
     readonly int _beamSize;
     readonly int _audioContext;
     WhisperProcessor _processor;
@@ -130,6 +130,27 @@ public sealed class Transcriber : ISpeechEngine
         if (_beamSize > 1) b.WithBeamSearchSamplingStrategy(s => s.WithBeamSize(_beamSize));
         if (audioContext > 0) b.WithAudioContextSize(audioContext);
         return b.Build();
+    }
+
+    /// <summary>The speech language Whisper is told ("en"), as in <see cref="DictationSettings.Language"/>.</summary>
+    public string Language => _language;
+
+    /// <summary>Changes the speech language without reloading the model; waits for any running transcription.</summary>
+    public async Task SetLanguageAsync(string language)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (_disposed || language == _language) return;
+            var old = _processor;
+            _language = language;
+            _processor = Build(_extra, _audioContext);
+            old.Dispose();
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>Swaps the spelling hints (e.g. player names); waits for any running transcription.</summary>

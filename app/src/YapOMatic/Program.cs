@@ -1,3 +1,4 @@
+using Velopack;
 using YapOMatic.Core;
 
 namespace YapOMatic;
@@ -7,8 +8,20 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // First: Velopack runs the app with its own arguments when installing, updating and uninstalling;
+        // it runs the hook and exits. Uninstalling deletes the install folder; the hook removes the rest.
+        VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ =>
+            {
+                RemoveAddon();
+                if (StartWithWindows.Enabled) StartWithWindows.Enabled = false; // only an entry that starts this copy
+                RemoveDownloads();
+            })
+            .OnRestarted(v => Updater.RestartedInto = v.ToString())
+            .Run();
+
         var problem = CarryOverOldName();
-        if (args is ["--remove-addon"]) { RemoveAddon(); return; }
+        OldInstaller.Migrate(installed: Downloads.InstallRoot(AppContext.BaseDirectory) != null);
         if (problem != null)
         {
             MessageBox.Show("Yap-o-Matic used to be called WoW Dictate, and couldn't carry over your settings and speech files " +
@@ -58,7 +71,7 @@ static class Program
         try
         {
             OldName.MoveFolder(SettingsStore.DefaultDirectory);
-            OldName.MoveFolder(Downloads.Root);
+            OldName.MoveFolder(Downloads.LegacyRoot);
             StartWithWindows.CarryOverOldName();
             return null;
         }
@@ -66,7 +79,7 @@ static class Program
     }
 
     /// <summary>
-    /// Run by the uninstaller: removes the addon from WoW, found the same way as when installing it
+    /// Run when uninstalling: removes the addon from WoW, found the same way as when installing it
     /// (the configured folder, else automatically). No windows; problems go to the log.
     /// </summary>
     static void RemoveAddon()
@@ -82,6 +95,21 @@ static class Program
         catch (Exception ex) { Log.Error("Uninstall: couldn't remove the addon", ex); }
     }
 
+    /// <summary>
+    /// Run when uninstalling: deletes the speech models and CUDA files (about 2 GB). Settings, the log and
+    /// debug recordings stay, as the player's own.
+    /// </summary>
+    static void RemoveDownloads()
+    {
+        foreach (var folder in new[] { Downloads.ModelsFolder, Downloads.CudaFolder })
+            try
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+                Log.Info($"Uninstall: deleted {folder}");
+            }
+            catch (Exception ex) { Log.Error($"Uninstall: couldn't delete {folder}", ex); }
+    }
+
     /// <summary>Runs the first-run download if model or CUDA files are missing. False = user quit.</summary>
     static bool EnsureDownloads(ref bool firstRun)
     {
@@ -94,10 +122,22 @@ static class Program
         var missing = Downloads.Missing(gpu, (item, file) => item.TargetFolder == "cuda"
             ? File.Exists(Path.Combine(Downloads.CudaFolder, file))
             : ModelLocator.FindModelsDirectory(settings.ModelsDirectory, Downloads.ModelFile(item, file)) != null);
+        // An install from before 0.47.0 has the full-size Whisper model: the 8-bit one is offered in its place,
+        // and declining it carries on with the old one. Not with a models folder of the player's own, which
+        // downloads never go to.
+        var replacing = missing.Contains(Downloads.LargeModel)
+            && ModelLocator.FindModelsDirectory(settings.ModelsDirectory, Downloads.FullWhisperFile) != null;
+        if (replacing && !string.IsNullOrWhiteSpace(settings.ModelsDirectory)) missing.Remove(Downloads.LargeModel);
         if (missing.Count == 0) return true;
-        firstRun = true;
-        using var setup = new SetupForm(missing, gpu);
+        var canWait = replacing && missing.Count == 1;
+        if (!replacing) firstRun = true;
+        using var setup = new SetupForm(missing, gpu, replacing
+            ? "This version of Yap-o-Matic uses a smaller copy of the Whisper speech model: just as accurate, half the size on disk, " +
+              "and 0.7 GB less graphics memory while WoW runs. The old copy is deleted once this one is downloaded."
+            : null, later: canWait);
         Application.Run(setup);
-        return setup.Completed;
+        if (setup.Completed)
+            foreach (var gone in Downloads.RemoveRetired(Downloads.Root)) Log.Info($"Deleted {gone}: no longer used");
+        return setup.Completed || canWait;
     }
 }

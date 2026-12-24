@@ -17,9 +17,11 @@ sealed class SetupForm : Form
 
     public bool Completed { get; private set; }
 
-    public SetupForm(List<DownloadItem> items, bool gpu, string? why = null)
+    /// <param name="later">The app can start without these: the second button says Later instead of Quit.</param>
+    public SetupForm(List<DownloadItem> items, bool gpu, string? why = null, bool later = false)
     {
         _items = items;
+        if (later) _quit.Text = "Later";
         Text = "Yap-o-Matic setup";
         Icon = AppIcons.App();
         Font = SystemFonts.MessageBoxFont;

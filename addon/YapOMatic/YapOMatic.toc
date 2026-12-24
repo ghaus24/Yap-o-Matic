@@ -1,9 +1,10 @@
 ## Interface: 16001
 ## Title: Yap-o-Matic
-## Notes: Receives voice dictation from the Yap-o-Matic app and sends it to the channel you named.
+## Notes: Needs the free Yap-o-Matic app (yapomatic.com). Receives voice dictation from the app and sends it to the channel you named.
 ## Author: ghaus24
 ## IconTexture: Interface\AddOns\YapOMatic\Icon
-## Version: 0.35.4
+## Version: 1.0.0
+## X-YapOMatic-Protocol: 1
 ## SavedVariables: YapOMaticDB, YapOMaticDebug
 ## SavedVariablesPerCharacter: YapOMaticKnown, YapOMaticReply
 

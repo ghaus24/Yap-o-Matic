@@ -4,12 +4,15 @@ local _, ns = ...
 
 ns.Defaults = {
   mode = "auto",        -- "auto": send at once; "confirm": show an edit box, Enter sends
+  boxStyle = "modern",  -- the confirm and /yom fix box: "modern" (rounded card) or "classic" (tooltip style)
   default = "none",     -- channel fallback: "none" (channel word required), "last", or a target like "GUILD"
   stripPeriod = true,   -- chat looks more natural without the final "."
   stripQuotes = true,   -- remove the double quotes Whisper adds around words
+  stripCommas = false,  -- remove commas (not in numbers like 1,000), for a looser chat style
   case = "normal",      -- "normal", "first" (lowercase the first letter) or "all" (lowercase, slang kept)
   debug = false,        -- print what each dictation was understood as
   fixNames = true,      -- correct misheard player names (whisper targets and message text)
+  askUnsureNames = true, -- a whisper whose name is unsure waits in the confirm box, even in auto mode
   debugLog = false,     -- /yom debug log: save dictations and fixes for the app's debug recordings
 
   -- Chat whose speakers become known names (friends, guild, group and whispers always are).
@@ -151,8 +154,14 @@ end
 --[[ ApplyCase(text, cfg) -> text
   cfg.case: "normal" leaves the text alone; "first" lowercases the first letter; "all" lowercases
   every word, names included. Slang keeps its own spelling either way ("LFM", "DPS"). Runs last,
-  after FixNames, which needs the capitals to find names. ]]
+  after FixNames, which needs the capitals to find names. cfg.stripCommas also drops the commas here,
+  once channel words ("Guild, ...") and whisper names ("Girthquake Tremor, hi") no longer need them;
+  a comma between digits ("1,000") stays. ]]
 function ns.ApplyCase(text, cfg)
+  if cfg.stripCommas then
+    text = text:gsub("(%d),(%d)", "%1\1%2"):gsub("(%d),(%d)", "%1\1%2") -- twice: "1,0,0" overlaps
+    text = text:gsub(",", ""):gsub("\1", ",")
+  end
   local case = cfg.case or "normal"
   if case ~= "first" and case ~= "all" then return text end
   local slang = slangSet(cfg)
@@ -285,6 +294,25 @@ function ns.Parse(text, cfg)
   for k = math.min(3, #nw), 1, -1 do
     local t = (cfg.channelWords or {})[join(nw, 1, k)]
     if t then target, used = t, k; break end
+  end
+
+  -- A channel word run into the next word, as Whisper sometimes writes it ("WhisperZipSlaw"):
+  -- split it off when the rest starts like a new word, a capital then a small letter. That leaves
+  -- "Guildmaster" and "Partying" alone, and short words like "g" ("GGs") are never split.
+  if not target then
+    local first, best = w[1], nil
+    for word, t in pairs(cfg.channelWords or {}) do
+      if #word >= 3 and not word:find(" ") and first:sub(1, #word):lower() == word
+         and first:sub(#word + 1):find("^%u%l") and (not best or #word > #best) then
+        best, target = word, t
+      end
+    end
+    if best then
+      w[1] = first:sub(1, #best)
+      table.insert(w, 2, first:sub(#best + 1))
+      nw = normWords(w)
+      used = 1
+    end
   end
 
   -- A misheard channel word. Normally only before punctuation ("Gild, ..."), which is how Whisper
@@ -512,7 +540,7 @@ function ns.MatchName(heard, names, mode)
     if math.abs(#n - #h) <= limit and (loose or n:sub(1, 1) == h:sub(1, 1)) and (surname or not twoWords) then
       local d = distance(h, n)
       if d < bestD then best, bestD, ties = full, d, { full }
-      elseif best and d == bestD and full ~= best then ties[#ties + 1] = full end
+      elseif best and d == bestD and full:lower() ~= best:lower() then ties[#ties + 1] = full end
     end
   end
   if #ties > 1 then return nil, ties end
@@ -522,10 +550,42 @@ end
 local function cleanName(w) return (w:gsub("[^%w'\128-\255]", "")) end
 local function title(w) return w:sub(1, 1):upper() .. w:sub(2):lower() end
 
---[[ PickWhisper(words, names) -> name, rest   or   nil, nil, ties
-  words: what followed "whisper". With known names, "First Surname" is tried first, then the
-  first name alone. Without a match, the surname is assumed to be there when the second word
-  ends the name with punctuation ("Girthquake Tremor, hi") and the first word doesn't. ]]
+-- Digits as spoken: Whisper writes "Rage Cage 4 Ripper" for Ragecage Foreripper.
+local DIGITS = { ["0"] = "zero", ["1"] = "one", ["2"] = "two", ["3"] = "three", ["4"] = "four",
+  ["5"] = "five", ["6"] = "six", ["7"] = "seven", ["8"] = "eight", ["9"] = "nine" }
+local function spokenKey(w) return key((w:gsub("%d", DIGITS))) end
+
+-- Whisper names, scored as a share of the name's letters so a long name may be further off than a short one.
+local MAX_STRETCH = 6     -- heard words a name may take up ("you like money, don't you" = Yalikemoney Dontya)
+local WHOLE_LIMIT = 0.3   -- a stretch matches a whole name within this share of its letters, by sound
+local FIRST_ONLY = 0.15   -- a first name matched alone leaves the surname unchecked: counted against it
+local PUNCT_BONUS = 0.03  -- Whisper put a comma or a stop right after the stretch, as after a name
+local CLOSE = 0.06        -- another name this near the best one: unsure
+local UNSURE_ABOVE = 0.25 -- a match further off than this share of the letters matched: unsure
+local MAX_CHOICES = 5     -- known names offered when Core asks who a whisper is for
+
+-- The name as one run of letters, first name and surname together ("Bearack Joebama" -> "bearackjoebama").
+local function nameKey(full)
+  local first, surname = ns.SplitName(full)
+  return key(first .. (surname or "")), key(first), surname ~= nil
+end
+
+-- Unknown name: Forever's characters all have a surname, so two words are the name unless the first
+-- ended with punctuation ("BearRackJobama, hey") or the second is all there is.
+local function guessName(ws)
+  local one = cleanName(ws[1])
+  local second = ws[2] and cleanName(ws[2]) or ""
+  if second == "" or ws[1]:find("%p$") or not ws[3] then return title(one), join(ws, 2) end
+  return title(one) .. " " .. title(second), join(ws, 3)
+end
+
+--[[ PickWhisper(words, names, nicknames) -> name, rest, nil, unsure   or   nil, nil, ties
+  words: what followed "whisper". Nicknames first, exact. Then every stretch of the first heard words (up
+  to MAX_STRETCH, not past the end of a sentence) is compared by sound with each known name's letters run
+  together, and a single first word with first names too (counted against: the surname is unchecked).
+  The closest wins. Equally close names are ties (nothing is sent); a near second, a far match, an inexact
+  short word matched to a first name, or a name nobody knows comes back unsure, so Core can ask in the
+  confirm box. names nil (Parse, before the names are known): the old guess, never unsure. ]]
 function ns.PickWhisper(ws, names, nicknames)
   if not ws[1] or cleanName(ws[1]) == "" then return nil end
   local one = cleanName(ws[1])
@@ -537,24 +597,98 @@ function ns.PickWhisper(ws, names, nicknames)
   for k, n in pairs(nicknames or {}) do
     if key(k) == key(one) and not k:find(" ") then return n, join(ws, 2) end
   end
-  if names then
-    if two then
-      local n = ns.MatchName(two, names, "whisper")
-      if n then return n, join(ws, 3) end
+  if not names then
+    if two and not ws[1]:find("%p$") and ws[2]:find("[,.:;!?]$") then
+      return title(one) .. " " .. title(cleanName(ws[2])), join(ws, 3)
     end
-    local n, ties = ns.MatchName(one, names, "whisper")
-    if ties then return nil, nil, ties end
-    if n then
-      -- "Earthquake Termor": first name matched alone; a near-surname second word is the name too.
-      local _, surname = ns.SplitName(n)
-      if two and surname and ns.MatchName(cleanName(ws[2]), { surname }, "whisper") then return n, join(ws, 3) end
-      return n, join(ws, 2)
+    return title(one), join(ws, 2)
+  end
+
+  local byName, order = {}, {}
+  -- score ranks (with FIRST_ONLY and PUNCT_BONUS); share is how far off it is, for "unsure".
+  -- One player however a list capitalizes them ("Momana" in game, "MoMana" in your nicknames).
+  local function consider(full, k, score, d, share, firstOnly, heard)
+    local id = full:lower()
+    local c = byName[id]
+    if not c then order[#order + 1] = id end
+    if not c or score < c.score then
+      byName[id] = { name = c and c.name or full, k = k, score = score, d = d, share = share, firstOnly = firstOnly, heard = heard }
     end
   end
-  if two and not ws[1]:find("%p$") and ws[2]:find("[,.:;!?]$") then
-    return title(one) .. " " .. title(cleanName(ws[2])), join(ws, 3)
+  local stretch = ""
+  for k = 1, math.min(#ws, MAX_STRETCH) do
+    stretch = stretch .. spokenKey(ws[k])
+    local bonus = ws[k]:find("[,.:;!?]$") and PUNCT_BONUS or 0
+    if stretch ~= "" then
+      for _, full in ipairs(names) do
+        local whole, first, hasSurname = nameKey(full)
+        if whole ~= "" and math.abs(#stretch - #whole) <= math.max(2, math.ceil(#whole / 3)) then
+          local d = ns.SoundDistance(stretch, whole)
+          if d <= math.max(1, #whole * WHOLE_LIMIT) then consider(full, k, d / #whole - bonus, d, d / #whole, false, stretch) end
+        end
+        if k == 1 and hasSurname and first ~= "" then
+          local limit = allowed(#stretch, "whisper")
+          if math.abs(#first - #stretch) <= limit then
+            local d = distance(stretch, first)
+            if d <= limit then consider(full, 1, d / #first + FIRST_ONLY - bonus, d, d / #first, true, stretch) end
+          end
+        end
+      end
+    end
+    if ws[k]:find("[.!?]$") then break end -- a name doesn't run past the end of a sentence
   end
-  return title(one), join(ws, 2)
+
+  local ranked = {}
+  for i, full in ipairs(order) do byName[full].i = i; ranked[#ranked + 1] = byName[full] end
+  table.sort(ranked, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.i < b.i end)
+  -- What Core offers when it asks who it's for: the closest few known players, never a name only heard
+  -- (whispering a name nobody has just gets "no player named ..." back).
+  local choices = {}
+  for i = 1, math.min(#ranked, MAX_CHOICES) do choices[i] = { name = ranked[i].name, rest = join(ws, ranked[i].k + 1) } end
+
+  local best, second = ranked[1], ranked[2]
+  if not best then
+    local guess, guessRest = guessName(ws)
+    return guess, guessRest, nil, true, choices
+  end
+  if second and math.abs(second.score - best.score) < 1e-9 then
+    local ties = {}
+    for _, c in ipairs(ranked) do if math.abs(c.score - best.score) < 1e-9 then ties[#ties + 1] = c.name end end
+    return nil, nil, ties, nil, choices
+  end
+  local unsure = best.d > 0 and (
+    (second and second.score - best.score < CLOSE)
+    or best.share > UNSURE_ABOVE
+    or (best.firstOnly and #best.heard <= 4))
+  return best.name, join(ws, best.k + 1), nil, unsure or nil, choices
+end
+
+-- A spoken choice from Core's numbered list of names: 1 to MAX_CHOICES however Whisper wrote it ("Two.", "2",
+-- "too", "number four", "the second"), or "drop" for no one. nil: not an answer, so an ordinary dictation.
+ns.MAX_CHOICES = MAX_CHOICES
+local CHOICE_WORDS = {
+  ["1"] = 1, one = 1, won = 1, first = 1,
+  ["2"] = 2, two = 2, to = 2, too = 2, tu = 2, second = 2,
+  ["3"] = 3, three = 3, tree = 3, free = 3, third = 3,
+  ["4"] = 4, four = 4, ["for"] = 4, fore = 4, fourth = 4,
+  ["5"] = 5, five = 5, fife = 5, fifth = 5,
+}
+local NO_ONE = { no = true, none = true, nope = true, nobody = true, neither = true, cancel = true, drop = true,
+  nevermind = true, ["never mind"] = true, ["no one"] = true, ["scratch that"] = true }
+local FILLER = { number = true, the = true, option = true, ["name"] = true, ["#"] = true }
+
+function ns.PickNumber(text)
+  local ws = {}
+  for w in (text or ""):lower():gmatch("%S+") do
+    w = w:gsub("[^%w#]", "")
+    if w ~= "" and not FILLER[w] then ws[#ws + 1] = w end
+  end
+  if #ws == 0 or #ws > 2 then return nil end
+  local said = table.concat(ws, " ")
+  if NO_ONE[said] then return "drop" end
+  if #ws == 1 then
+    return CHOICE_WORDS[said] or tonumber(said:match("^#?(%d)$") or "")
+  end
 end
 
 --[[ WhisperCandidates(words, names, from, max) -> { { name, d, from }, ... }

@@ -61,6 +61,22 @@ static class NativeInput
 
     public static IntPtr ForegroundWindow() => GetForegroundWindow();
 
+    /// <summary>A window's inside (no frame or title bar) in screen coordinates; null if it's gone or minimised.</summary>
+    public static Rectangle? ClientArea(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd) || IsIconic(hwnd) || !GetClientRect(hwnd, out var r)) return null;
+        var origin = new POINT();
+        if (!ClientToScreen(hwnd, ref origin)) return null;
+        return r.Right > 0 && r.Bottom > 0 ? new Rectangle(origin.X, origin.Y, r.Right, r.Bottom) : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
+
     /// <summary>
     /// Waits until the window's thread handles a message; false if it didn't within the timeout or is gone.
     /// Blocks the calling thread, so don't call it on the UI thread.

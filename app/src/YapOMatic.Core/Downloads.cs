@@ -15,13 +15,77 @@ public sealed record DownloadItem(string Title, string Url, string Sha256, long 
 /// <summary>What Yap-o-Matic downloads on first run, all pinned to exact files and SHA-256.</summary>
 public static class Downloads
 {
-    public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YapOMatic");
+    /// <summary>
+    /// Where downloads were kept before 0.38: %LOCALAPPDATA%\YapOMatic, now Velopack's install folder. Velopack's
+    /// Setup empties it when installing; a dev build may still find downloads there.
+    /// </summary>
+    public static string LegacyRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YapOMatic");
+
+    /// <summary>
+    /// Where models, CUDA files and debug recordings are kept: %APPDATA%\YapOMatic, with the settings. Not in
+    /// Velopack's install folder (%LOCALAPPDATA%\YapOMatic), which running Setup again deletes whole.
+    /// </summary>
+    public static string Root => SettingsStore.DefaultDirectory;
+
+    /// <summary>
+    /// The Velopack install folder <paramref name="exeDirectory"/> is in: Velopack runs the app from
+    /// {install}\current with Update.exe beside that folder. Null when it isn't installed that way.
+    /// </summary>
+    public static string? InstallRoot(string exeDirectory)
+    {
+        var dir = new DirectoryInfo(Path.TrimEndingDirectorySeparator(exeDirectory));
+        if (!dir.Name.Equals("current", StringComparison.OrdinalIgnoreCase) || dir.Parent is not { } parent) return null;
+        return File.Exists(Path.Combine(parent.FullName, "Update.exe")) ? parent.FullName : null;
+    }
+
+    /// <summary>The folders downloads were kept in under <see cref="LegacyRoot"/>.</summary>
+    static readonly string[] LegacyEntries = ["models", "cuda", "debug"];
+
+    /// <summary>
+    /// Moves the download folders in <paramref name="legacy"/> (models, cuda, debug; nothing else, as it's also
+    /// the install folder) into <paramref name="root"/>, each only where <paramref name="root"/> has none of that
+    /// name yet, then deletes <paramref name="legacy"/> if that left it empty. A rename, not a copy: it throws if the two are on different drives (a redirected
+    /// Roaming folder), leaving the files where they are. Returns the entries moved.
+    /// </summary>
+    public static List<string> MoveLegacy(string legacy, string root)
+    {
+        var moved = new List<string>();
+        if (!Directory.Exists(legacy) || Path.GetFullPath(legacy).Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase)) return moved;
+        Directory.CreateDirectory(root);
+        foreach (var name in LegacyEntries)
+        {
+            var entry = Path.Combine(legacy, name);
+            var target = Path.Combine(root, name);
+            if (!Directory.Exists(entry) || Path.Exists(target)) continue;
+            Directory.Move(entry, target);
+            moved.Add(name);
+        }
+        if (!Directory.EnumerateFileSystemEntries(legacy).Any()) Directory.Delete(legacy);
+        return moved;
+    }
+
     public static string ModelsFolder => Path.Combine(Root, "models");
     public static string CudaFolder => Path.Combine(Root, "cuda");
 
+    // whisper.cpp's 8-bit file: on 224 real dictations as accurate as the full one at half the size and
+    // 0.7 GB less graphics memory.
     public static readonly DownloadItem LargeModel = new("Speech model (Whisper large-v3-turbo)",
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin",
-        "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", 1_624_555_275, "models", ["ggml-large-v3-turbo.bin"]);
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q8_0.bin",
+        "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", 874_188_075, "models", ["ggml-large-v3-turbo-q8_0.bin"]);
+
+    /// <summary>
+    /// The full-size Whisper file downloaded before 0.47.0 (1.6 GB). The first start after the update offers
+    /// the 8-bit one in its place; it stays in use until that's downloaded, then <see cref="RemoveRetired"/> deletes it.
+    /// </summary>
+    public const string FullWhisperFile = "ggml-large-v3-turbo.bin";
+
+    /// <summary>
+    /// The Whisper file to load: the one the settings name if it's there, else whichever of the 8-bit
+    /// and the full-size file is (a settings file from before 0.47.0 names the full one, a new one the
+    /// 8-bit one, and either PC may have only the other).
+    /// </summary>
+    public static string WhisperFile(string configured, Func<string, bool> have) =>
+        have(configured) ? configured : new[] { LargeModel.Files[0], FullWhisperFile }.FirstOrDefault(have) ?? configured;
 
     public static readonly DownloadItem Vad = new("Voice detection (Silero VAD)",
         "https://raw.githubusercontent.com/snakers4/silero-vad/bfdc0193023f121ea5b3cc7b176dbed570a68a59/src/silero_vad/data/silero_vad.onnx",
@@ -76,17 +140,21 @@ public static class Downloads
 
     /// <summary>
     /// Deletes downloads this version no longer uses from <paramref name="root"/>: the small Whisper model
-    /// (0.5 GB) that ran on the processor before 0.14.0. Returns what it deleted.
+    /// (0.5 GB) that ran on the processor before 0.14.0, and the full-size Whisper model (1.6 GB) once the
+    /// 8-bit one that replaced it in 0.47.0 is there. Returns what it deleted.
     /// </summary>
     public static List<string> RemoveRetired(string root)
     {
         var removed = new List<string>();
-        var small = Path.Combine(root, "models", "ggml-small.en.bin");
-        try
-        {
-            if (File.Exists(small)) { File.Delete(small); removed.Add(small); }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // in use or protected: next start
+        var models = Path.Combine(root, "models");
+        var retired = new List<string> { Path.Combine(models, "ggml-small.en.bin") };
+        if (File.Exists(Path.Combine(models, LargeModel.Files[0]))) retired.Add(Path.Combine(models, FullWhisperFile));
+        foreach (var file in retired)
+            try
+            {
+                if (File.Exists(file)) { File.Delete(file); removed.Add(file); }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // in use or protected: next start
         return removed;
     }
 

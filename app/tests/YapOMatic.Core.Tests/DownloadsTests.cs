@@ -67,6 +67,19 @@ public class DownloadsTests : IDisposable
     }
 
     [Fact]
+    public void The_full_size_Whisper_file_from_before_0_47_is_used_until_the_8_bit_one_is_there()
+    {
+        // A PC updated from an older version has only the full file: the 8-bit one is wanted, the full one loaded meanwhile.
+        Func<string, bool> onlyFull = f => f == Downloads.FullWhisperFile;
+        Assert.Contains(Downloads.LargeModel, Downloads.Missing(true, (_, f) => f != Downloads.LargeModel.Files[0]));
+        Assert.Equal(Downloads.FullWhisperFile, Downloads.WhisperFile(Downloads.LargeModel.Files[0], onlyFull));
+        // An old settings file names the full file; once it's deleted the 8-bit one is downloaded and loaded.
+        Assert.Equal(Downloads.LargeModel.Files[0], Downloads.WhisperFile(Downloads.FullWhisperFile, f => f == Downloads.LargeModel.Files[0]));
+        Assert.Equal(Downloads.FullWhisperFile, Downloads.WhisperFile(Downloads.FullWhisperFile, _ => true));
+        Assert.Equal("mine.bin", Downloads.WhisperFile("mine.bin", _ => false));
+    }
+
+    [Fact]
     public void ModelFile_is_where_the_engine_looks_for_it()
     {
         Assert.Equal("silero_vad.onnx", Path.GetFileName(Downloads.ModelFile(Downloads.Vad, "silero_vad.onnx")));
@@ -75,16 +88,54 @@ public class DownloadsTests : IDisposable
     }
 
     [Fact]
-    public void RemoveRetired_deletes_only_the_small_Whisper_model()
+    public void RemoveRetired_deletes_the_small_Whisper_model_and_the_full_one_once_the_8_bit_one_is_there()
     {
         var models = Directory.CreateDirectory(Path.Combine(_root, "models")).FullName;
-        var (small, large) = (Path.Combine(models, "ggml-small.en.bin"), Path.Combine(models, "ggml-large-v3-turbo.bin"));
+        var (small, large) = (Path.Combine(models, "ggml-small.en.bin"), Path.Combine(models, Downloads.FullWhisperFile));
         File.WriteAllText(small, "x");
         File.WriteAllText(large, "x");
         Assert.Equal([small], Downloads.RemoveRetired(_root));
         Assert.False(File.Exists(small));
-        Assert.True(File.Exists(large));
+        Assert.True(File.Exists(large)); // the only Whisper model there is
         Assert.Empty(Downloads.RemoveRetired(_root));
+        var eightBit = Path.Combine(models, Downloads.LargeModel.Files[0]);
+        File.WriteAllText(eightBit, "x");
+        Assert.Equal([large], Downloads.RemoveRetired(_root));
+        Assert.True(File.Exists(eightBit));
+    }
+
+    [Fact]
+    public void Install_root_is_the_folder_above_current_with_Update_exe()
+    {
+        var current = Directory.CreateDirectory(Path.Combine(_root, "Yap-o-Matic", "current")).FullName;
+        Assert.Null(Downloads.InstallRoot(current)); // no Update.exe: not a Velopack install
+        File.WriteAllText(Path.Combine(_root, "Yap-o-Matic", "Update.exe"), "");
+        Assert.Equal(Path.Combine(_root, "Yap-o-Matic"), Downloads.InstallRoot(current + Path.DirectorySeparatorChar));
+        Assert.Null(Downloads.InstallRoot(Path.Combine(_root, "Yap-o-Matic"))); // a dev build's bin folder isn't "current"
+    }
+
+    [Fact]
+    public void Legacy_downloads_move_to_the_new_folder_without_overwriting()
+    {
+        var legacy = Path.Combine(_root, "Local", "YapOMatic");
+        var app = Path.Combine(_root, "Roaming", "YapOMatic");
+        Directory.CreateDirectory(Path.Combine(legacy, "models"));
+        File.WriteAllText(Path.Combine(legacy, "models", "m.bin"), "old model");
+        Directory.CreateDirectory(Path.Combine(legacy, "cuda"));
+        Directory.CreateDirectory(Path.Combine(app, "cuda")); // already there: stays, and the old one stays behind
+        File.WriteAllText(Path.Combine(app, "config.json"), "{}"); // the settings already there
+        Directory.CreateDirectory(Path.Combine(legacy, "current")); // the app installed there: not moved
+
+        Assert.Equal(["models"], Downloads.MoveLegacy(legacy, app));
+        Assert.Equal("old model", File.ReadAllText(Path.Combine(app, "models", "m.bin")));
+        Assert.True(Directory.Exists(Path.Combine(legacy, "cuda")));
+
+        Assert.True(Directory.Exists(Path.Combine(legacy, "current")));
+        Directory.Delete(Path.Combine(legacy, "cuda"));
+        Directory.Delete(Path.Combine(legacy, "current"));
+        Assert.Empty(Downloads.MoveLegacy(legacy, app));
+        Assert.False(Directory.Exists(legacy)); // empty: removed
+        Assert.Empty(Downloads.MoveLegacy(legacy, app)); // nothing there any more
     }
 
     public void Dispose()

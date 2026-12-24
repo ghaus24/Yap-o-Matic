@@ -1,14 +1,63 @@
+using System.Text.RegularExpressions;
+
 namespace YapOMatic.Core;
 
 /// <summary>
 /// Finds game terms (items, spells, places) a speech engine misheard, by sound: "Camp Tarajo" for
-/// "Camp Taurajo". It proposes and never rewrites on its own. In the app
-/// and not the addon because it needs nothing live from the game, only a term list and a list of
-/// ordinary words, and 30,000 terms are cheap here.
+/// "Camp Taurajo". <see cref="Match"/> proposes; <see cref="Correct"/>
+/// writes in what <see cref="ForChat"/>'s setting proposes, which the app does before typing when
+/// the player turned it on. In the app and not the addon because it needs nothing live from the game,
+/// only a term list and a list of ordinary words, and 20,000 terms are cheap here.
 /// </summary>
 public sealed class TermMatcher
 {
     public sealed record Term(string Text, string Kind);
+
+    /// <summary>The game's names, "name&lt;TAB&gt;kind" a line (the developer tool writes it).</summary>
+    public const string TermsFile = "terms-forever.tsv";
+    /// <summary>Ordinary English words, one a line: never rewritten.</summary>
+    public const string WordsFile = "english-words.txt";
+    /// <summary>Where both ship with the app: Terms\ beside it.</summary>
+    public static string ShippedFolder => Path.Combine(AppContext.BaseDirectory, "Terms");
+
+    public static List<Term> ReadTerms(string path) =>
+        [.. File.ReadLines(path).Where(l => !l.StartsWith('#')).Select(l => l.Split('\t')).Where(p => p.Length == 2).Select(p => new Term(p[0], p[1]))];
+
+    public static HashSet<string> ReadWords(string path) =>
+        File.ReadLines(path).Where(l => !l.StartsWith('#')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A term made only of ordinary words (Rupture, Maul, Booty Bay): an engine spells it right.</summary>
+    public static bool OrdinaryTerm(string text, IReadOnlySet<string> common) =>
+        Regex.Split(text, "[^A-Za-z']+").Where(w => w.Length > 0)
+            .All(w => common.Contains(w) || (w.EndsWith("'s", StringComparison.OrdinalIgnoreCase) && common.Contains(w[..^2])));
+
+    /// <summary>
+    /// The matcher as chat uses it, the setting the dry runs settled on:
+    /// words compared by sound, and terms made only of ordinary words left out. Use with <see cref="Correct"/>.
+    /// </summary>
+    public static TermMatcher ForChat(IEnumerable<Term> terms, IReadOnlySet<string> common) =>
+        new(terms.Where(t => !OrdinaryTerm(t.Text, common)), common, spoken: true);
+
+    /// <summary><see cref="ForChat"/> from the lists in <paramref name="folder"/>.</summary>
+    public static TermMatcher LoadForChat(string folder)
+    {
+        var common = ReadWords(Path.Combine(folder, WordsFile));
+        var matcher = ForChat(ReadTerms(Path.Combine(folder, TermsFile)), common);
+        matcher.NearestCommon("warm"); // builds the English words' index now, not in the first message
+        return matcher;
+    }
+
+    /// <summary>Chat's narrowing: zones after a place word, weak ones too, 1.5 edits looser.</summary>
+    public static readonly Places ChatPlaces = new(1.5, Weak: true);
+    /// <summary>Chat's English check: a quarter edit nearer than the English reading, places trusted.</summary>
+    public static readonly English ChatEnglish = new(0.25, TrustPlaces: true);
+
+    /// <summary>The proposals chat writes in: <see cref="Match"/> with <see cref="ChatPlaces"/> and <see cref="ChatEnglish"/>.</summary>
+    public List<Proposal> ChatProposals(string text, IEnumerable<string>? known, int skip) =>
+        Match(text, known, skip, null, ChatPlaces, ChatEnglish);
+
+    /// <summary>The text with <see cref="ChatProposals"/> written in.</summary>
+    public string Correct(string text, IEnumerable<string>? known, int skip) => Apply(text, ChatProposals(text, known, skip));
 
     /// <summary>Words <paramref name="Start"/> .. +<paramref name="Words"/> of the text were heard as
     /// <paramref name="Heard"/> and are probably <paramref name="Written"/>. <paramref name="RunnerUp"/> is
@@ -93,21 +142,63 @@ public sealed class TermMatcher
     /// The addon's ns.SoundDistance: letter edits, a swap of neighbours as one, and a letter written for
     /// one that sounds alike as a quarter. For lowercase text.
     /// </summary>
-    public static double SoundDistance(string a, string b)
+    public static double SoundDistance(string a, string b) => SoundDistance(a, b, double.PositiveInfinity);
+
+    /// <summary>
+    /// <see cref="SoundDistance(string, string)"/>, giving up once it can only end over <paramref name="max"/>:
+    /// then the result is over <paramref name="max"/> but may be less than the whole distance.
+    /// </summary>
+    public static double SoundDistance(string a, string b, double max)
     {
-        var d = new double[a.Length + 1, b.Length + 1];
-        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
-        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+        // Three rows of the edit table (a swap looks two rows back), on the stack for words of usual length:
+        // the app runs this tens of thousands of times a message.
+        var w = b.Length + 1;
+        Span<double> rows = w * 3 <= 512 ? stackalloc double[w * 3] : new double[w * 3];
+        // Where the row two back, one back and this one start in rows; they rotate each row.
+        int back2 = 0, back1 = w, row = 2 * w;
+        for (var j = 0; j < w; j++) rows[back1 + j] = j;
+        var lastMin = 0.0; // the smallest in the row one back
         for (var i = 1; i <= a.Length; i++)
-            for (var j = 1; j <= b.Length; j++)
+        {
+            rows[row] = i;
+            var min = (double)i;
+            var x = a[i - 1];
+            for (var j = 1; j < w; j++)
             {
-                var (x, y) = (a[i - 1], b[j - 1]);
-                var cost = x == y ? 0 : SoundGroups.Any(g => g.Contains(x) && g.Contains(y)) ? 0.25 : 1;
-                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
-                if (i > 1 && j > 1 && x == b[j - 2] && a[i - 2] == y) d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+                var y = b[j - 1];
+                var d = Math.Min(Math.Min(rows[back1 + j] + 1, rows[row + j - 1] + 1), rows[back1 + j - 1] + Cost(x, y));
+                if (i > 1 && j > 1 && x == b[j - 2] && a[i - 2] == y) d = Math.Min(d, rows[back2 + j - 2] + 1);
+                rows[row + j] = d;
+                if (d < min) min = d;
             }
-        return d[a.Length, b.Length];
+            // Every later cell comes from this row, or from the one before it plus a swap's 1.
+            var floor = Math.Min(min, lastMin + 1);
+            if (floor > max) return floor;
+            lastMin = min;
+            (back2, back1, row) = (back1, row, back2);
+        }
+        return rows[back1 + w - 1];
     }
+
+    // A letter for another: 0 the same, a quarter when they sound alike (SoundGroups), else 1.
+    static readonly double[,] LetterCost = BuildLetterCost();
+
+    static double[,] BuildLetterCost()
+    {
+        var c = new double[26, 26];
+        for (var x = 0; x < 26; x++)
+            for (var y = 0; y < 26; y++)
+            {
+                var (cx, cy) = ((char)('a' + x), (char)('a' + y));
+                c[x, y] = x == y ? 0 : SoundGroups.Any(g => g.Contains(cx) && g.Contains(cy)) ? 0.25 : 1;
+            }
+        return c;
+    }
+
+    static double Cost(char x, char y) =>
+        x == y ? 0
+        : x is >= 'a' and <= 'z' && y is >= 'a' and <= 'z' ? LetterCost[x - 'a', y - 'a']
+        : SoundGroups.Any(g => g.Contains(x) && g.Contains(y)) ? 0.25 : 1;
 
     /// <summary>How far a heard stretch may be from a term, by its letters: the addon's channel-word limits.</summary>
     static int Limit(int letters) => letters <= 3 ? 0 : letters <= 6 ? 1 : 2;
@@ -231,6 +322,11 @@ public sealed class TermMatcher
 
     double NearestCommon(string key)
     {
+        lock (_nearestCommon) return NearestCommonLocked(key);
+    }
+
+    double NearestCommonLocked(string key)
+    {
         if (_nearestCommon.TryGetValue(key, out var known)) return known;
         _commonByLength ??= _common.Select(Compared).Where(k => k.Length > 0).Distinct()
             .GroupBy(k => k.Length).ToDictionary(g => g.Key, g => g.ToList());
@@ -239,7 +335,7 @@ public sealed class TermMatcher
         for (var spread = 0; spread <= best; spread++)
             foreach (var len in spread == 0 ? [key.Length] : new[] { key.Length - spread, key.Length + spread })
                 if (_commonByLength.TryGetValue(len, out var list))
-                    foreach (var k in list) best = Math.Min(best, SoundDistance(key, k));
+                    foreach (var k in list) best = Math.Min(best, SoundDistance(key, k, best));
         return _nearestCommon[key] = best;
     }
 
@@ -256,7 +352,9 @@ public sealed class TermMatcher
             if (!terms.TryGetValue(len, out var list)) continue;
             foreach (var (k, t) in list)
             {
-                var d = SoundDistance(key, k);
+                // Past limit + 1 only "too far" matters: the match must be within the limit and a whole
+                // edit ahead of the next. So a runner-up over that may be shown nearer than it is.
+                var d = SoundDistance(key, k, Math.Min(d2, limit + 1));
                 if (d < d1) (best, d2, d1) = (t, d1, d);
                 else if (d < d2) d2 = d;
             }

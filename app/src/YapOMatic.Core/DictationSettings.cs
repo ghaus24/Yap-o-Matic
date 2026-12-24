@@ -32,8 +32,8 @@ public sealed class DictationSettings
     /// </summary>
     public static string DefaultEngine(bool nvidiaGpu) => nvidiaGpu ? SpeechEngines.WhisperBeam5 : SpeechEngines.Parakeet;
 
-    /// <summary>Whisper model file.</summary>
-    public string Model { get; set; } = "ggml-large-v3-turbo.bin";
+    /// <summary>Whisper model file; where it's missing, <see cref="Downloads.WhisperFile"/> picks the one that's there.</summary>
+    public string Model { get; set; } = "ggml-large-v3-turbo-q8_0.bin";
 
     public string VadModel { get; set; } = "silero_vad.onnx";
 
@@ -55,11 +55,17 @@ public sealed class DictationSettings
 
     public bool Sounds { get; set; } = true;
 
-    /// <summary>Status label over the game: TopCenter, BottomCenter, TopLeft, TopRight, BottomLeft, BottomRight, Custom or Off.</summary>
-    public string OverlayPosition { get; set; } = "TopCenter";
+    /// <summary>
+    /// Status label over the game: Game (where the addon's confirm box opens, placed in game with /yom move) or
+    /// Off. The positions of 0.36 and before (TopCenter ... Custom) count as Game.
+    /// </summary>
+    public string OverlayPosition { get; set; } = "Game";
 
-    /// <summary>For Custom: where it was dragged, as fractions of the screen ("0.4500,0.0400").</summary>
+    /// <summary>No longer used (since 0.36.7 the label is placed in game): kept so older files still read cleanly.</summary>
     public string? OverlayCustom { get; set; }
+
+    /// <summary>How the status label looks: Modern (a rounded pill with the goblin) or Classic (the flat bar of 0.35).</summary>
+    public string OverlayStyle { get; set; } = "Modern";
 
     /// <summary>WoW install: the "World of Warcraft" folder or its flavor folder. Null = auto-detect.</summary>
     public string? WowPath { get; set; }
@@ -86,6 +92,12 @@ public sealed class DictationSettings
         "subtitles by the amara org community",
         "you",
     ];
+
+    /// <summary>
+    /// Beta: before typing, fix game names the speech engine misheard ("are you in Mogor" to Mulgore) with
+    /// the term matcher (TermMatcher.ForChat). Only when speaking English.
+    /// </summary>
+    public bool FixGameTerms { get; set; }
 
     // Debug recordings: hidden (no Settings control, and left out of the file until set). Add
     // "DebugRecordings": true by hand to save every dictation for the developer tool.

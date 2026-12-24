@@ -208,15 +208,19 @@ sealed class GuideForm : HeaderlessForm
                 Para("That's it. Press your talk key in game whenever you want to talk instead of type."),
                 new Row(_t, "Start Yap-o-Matic when I sign in to Windows", "So it's always ready when you play.", glyph: Glyph.Power, right: _startup));
             Box(p, "Quick guide").Add(
-                Para("Start each message with where it should go, then pause briefly: \"Guild, anyone up for a dungeon?\" or " +
-                     "\"Whisper Thrall, omw.\" Most chats work the same way, like party, raid, say or trade. End with \"cancel\" " +
-                     "to throw a message away."),
-                Para("The default and recommended setting requires a channel or \"slash\" as the first word of every message. " +
-                     "Keeping it this way makes channel recognition much more reliable and stops you chatting in the wrong place."),
-                Para("To send messages without one to your last chat instead, change Channel fallback in game: " +
-                     "Options > AddOns > Yap-o-Matic."),
-                Note("Settings and this guide are on the tray goblin's right-click menu. Chat options are in game: " +
-                     "Options > AddOns > Yap-o-Matic."));
+                Item("1.", "Press your talk key. A beep means it's listening."),
+                Item("2.", "Say where it goes, pause briefly, then say your message: \"Guild, what time is the raid tonight?\", " +
+                           "\"Party, watch out for the pat.\" or \"Whisper John Smith, it's a trap!\""),
+                Item("3.", "Stop talking and it finishes by itself, or press your talk key again to finish straight away."),
+                Item("4.", "Your message is sent right away. To check each one before it goes, turn on Confirm before sending " +
+                           "in game: Options > AddOns > Yap-o-Matic. Then press your talk key to send it, or twice to drop it."),
+                Heading("Tips"),
+                Item("•", "End a message with \"cancel\", \"never mind\" or \"scratch that\" to throw it away: " +
+                          "\"Guild, wait, never mind\" sends nothing."),
+                Item("•", "By default every message must start with a channel word, which makes channels much more reliable. " +
+                          "To send messages without one to your last chat instead, change Channel fallback in the same options."),
+                Item("•", "Start with \"slash\" for emotes and other slash commands: \"Slash sit\" does /sit, and " +
+                          "\"Slash dance\" does /dance."));
         });
 
         // Every button, including the shared pickers', in the window's style; Next in green.
@@ -476,6 +480,12 @@ sealed class GuideForm : HeaderlessForm
 
     Label Note(string text) =>
         new() { Text = text, AutoSize = true, Font = _t.Small, ForeColor = _t.SubText, UseMnemonic = false, Margin = new Padding(S(16), S(6), S(16), S(6)) };
+
+    Label Heading(string text) =>
+        new() { Text = text, AutoSize = true, Font = _t.Strong, ForeColor = _t.Text, UseMnemonic = false, Margin = new Padding(S(16), S(10), S(16), S(2)) };
+
+    /// <summary>A numbered or bulleted line, its text wrapping clear of the number.</summary>
+    ListItem Item(string mark, string text) => new(mark, text, _t.Body, _t.Text, S(22)) { Margin = new Padding(S(16), S(3), S(16), S(3)) };
 
     Row Step(int n, string text) => new(_t, text, null, left: new Badge(_t, S(28)).SetNumber(Tone.Accent, n));
 }

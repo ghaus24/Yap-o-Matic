@@ -2,6 +2,276 @@
 
 What changed in each version of Yap-o-Matic (WoW Dictate before 0.15), newest first.
 
+## 1.0.0 — 2026-12-23
+
+- Yap-o-Matic 1.0, its first public release. Its source code is on GitHub under the GPL-3.0 licence.
+- The addon is 1.0.0 too. It works exactly like 0.46.6.
+
+## 0.47.0 — 2026-12-15
+
+- A new install downloads a compressed copy of the Whisper speech model: 0.9 GB instead of 1.6 GB, and
+  about 1.9 GB of graphics memory while WoW runs instead of 2.6 GB. On 224 real game messages it was
+  exactly as accurate and as fast as the full-size one.
+- If you already have Yap-o-Matic, its first start after the update offers the smaller copy (0.8 GB,
+  once) and deletes the old one when it's downloaded. Click **Later** to keep dictating with the old
+  one; it asks again the next time it starts.
+
+## 0.46.6 — 2026-12-06
+
+- *Move HUD* shows the list of names for an unsure whisper with five sample names, the most it ever
+  lists, so you can place it at its tallest.
+- *Learn names from* explains itself more clearly.
+- People who whispered you, invited you, dueled or traded with you, or left your group are remembered
+  apart from chat (the last 50), so a busy Trade chat no longer pushes them out of the names a whisper
+  can go to.
+
+## 0.46.5 — 2026-12-06
+
+- After switching between auto and confirm mode without reloading, your dictations remind you in chat,
+  "/reload to apply auto mode.", at most once a minute. Until the reload
+  the app still has the old mode, so in auto mode your talk key took two presses.
+
+## 0.46.4 — 2026-12-06
+
+- The list of names for an unsure whisper is much more compact: just the numbered names, in tighter
+  rows, as wide as the longest name. The box above it already asks who, and the help line says what
+  to do.
+
+## 0.46.3 — 2026-12-06
+
+- In the Modern theme, the list of names for an unsure whisper shows its title line again ("Who's it
+  for? Say a number…"); the card was drawn over it.
+
+## 0.46.2 — 2026-12-06
+
+- *Move HUD*'s Done button is now Save.
+- The list of names for an unsure whisper can be made wider or narrower: drag its bottom-right corner
+  while moving the HUD. `/yom move reset` puts it back to its usual width.
+
+## 0.46.1 — 2026-12-06
+
+- The list of names for an unsure whisper follows the theme: in Modern it's a rounded dark card like
+  the confirm box.
+- In the addon options, *Box style* is now *Theme* and *Place the box* is now *Move HUD*.
+
+## 0.46.0 — 2026-12-06
+
+- *Place the box* (`/yom move`) also shows the list of names for an unsure whisper, with sample names.
+  It follows the box, or drag it somewhere of its own. Left where it was, it opens above the box when
+  the box is too low on the screen for it to fit underneath.
+- The help line under the box says which keys do what right then: while the message waits, once you've
+  pressed Enter to edit it, or while it asks who a whisper is for, and how many more parts follow.
+
+## 0.45.1 — 2026-12-06
+
+- The list of names for an unsure whisper only offers players Yap-o-Matic has seen. When nobody you
+  know sounds close, nothing is sent and chat says so, instead of offering the name as heard, which
+  WoW answered with "no player named ...".
+- In confirm mode, pressing your talk key while that list waits no longer sends the whisper to the
+  first name. It reminds you to say a number, and your next press listens for it.
+
+## 0.45.0 — 2026-12-06
+
+- The confirm box no longer takes your keyboard, so you keep playing while a message waits. Your talk
+  key still sends it (twice drops it). To fix a word, press Enter: the box takes the keyboard, then Enter
+  sends and Esc throws it away. What you were typing in chat comes straight back.
+- When Yap-o-Matic isn't sure who a whisper is for, the box shows a numbered list of the closest names.
+  Say a number ("two") to send it to that player, or "cancel" to throw it away; clicking a name works
+  too. Players whose names sound exactly alike are asked about the same way, instead of the whisper
+  failing with "could be X or Y". The option is now called *Ask who unsure whispers are for*.
+- A message you dictate while another waits in the box now queues behind it instead of replacing it.
+  In auto mode it's sent by itself once the one before it is answered.
+
+## 0.44.4 — 2026-12-06
+
+- A whisper no longer fails as "could be X or X" when a player is on your lists twice with different
+  capitals, say a nickname you typed as "MoMana" for the game's "Momana". They count as one player.
+
+## 0.44.3 — 2026-12-05
+
+- A channel word run into the next word still works: "WhisperZipSlaw, what's up?" is a whisper to Zip
+  Slaw, and "GuildAnyone up?" goes to guild. Words like "Guildmaster" are left alone.
+- After a message the addon refused (no channel word, say), your talk key starts a new message straight
+  away. It used to spend that press answering a confirm box that never opened.
+
+## 0.44.2 — 2026-12-05
+
+- Whisper names are found far more often when the speech engine mishears them. A name is compared by
+  sound with whole names, first name and surname together, so it's found even when it comes out as
+  several ordinary words ("you like money, don't you"), as one word, or with a digit ("Rage Cage 4
+  Ripper"). It no longer whispers a one-word name nobody has: on 4 test whispers in a city it now gets
+  all 4 right, where it got 1.
+- When it isn't sure who a whisper is for, the message waits in the confirm box with the name it
+  picked, even with *Confirm before sending* off: Enter sends it, Esc throws it away. *Check unsure
+  whisper names in the box first*, in the addon's settings, turns this off.
+
+## 0.44.1 — 2026-12-05
+
+- `/yom debug test on`, for testing how well whisper names are matched: until you reload, each whisper
+  is logged as meant for your target, with every name it was matched against.
+
+## 0.44.0 — 2026-12-05
+
+- With *Confirm before sending* on, your talk key answers the box: press it once to send the message,
+  or twice quickly to throw it away. The app's cancel key throws it away too, and Enter and Esc still
+  work. It works wherever the cursor is in game, even while you're typing in chat, and you carry on
+  typing there afterwards.
+- Turning *Confirm before sending* on or off offers a reload, so the app knows about it.
+- A *Remove commas* option in the addon's Text settings, off at first: "Ok, so, on my way" becomes "Ok
+  so on my way". Commas in numbers (1,000) stay, and channel words still work.
+- The status label no longer shows your message after sending it. It goes as soon as the message
+  reaches WoW, since chat shows it anyway.
+- After placing the box with `/yom move`, the reload prompt just says "Reload to apply the new
+  position."
+
+## 0.43.1 — 2026-12-05
+
+- Dictating while another addon's whisper window has the cursor (EnhanceQoL's, for one) no longer
+  whispers the app's "/yap ..." line to that player. The message goes where you said, and the
+  whisper window gets the cursor back with what you'd typed.
+
+## 0.43.0 — 2026-12-03
+
+- *Fix misheard game names* (beta), on the Speech engine page, off at first. Before a message is
+  sent, it puts right a WoW name the speech engine got wrong: "are you in Mogor" becomes "are you in
+  Mulgore", "I'm Endurotar" becomes "I'm in Durotar". On 168 test messages it made 8 more come out
+  right in chat with either engine, and broke none. It knows zones and places best so far; items and
+  spells are hardly tested. Only when you speak English. It adds a few hundredths of a second at most.
+
+## 0.42.0 — 2026-12-02
+
+- Parakeet cuts off fewer messages. It sometimes stopped writing after a pause ("Reply." for "Reply.
+  No, you didn't.") or wrote nothing at all. It now weighs several readings of what you said, which
+  got 123 of 168 test messages right where it got 119. A message takes about 60 ms longer.
+- The library that runs Parakeet is updated (sherpa-onnx 2.0.3), which makes that possible.
+
+## 0.41.0 — 2026-12-01
+
+- A *Speech language* choice on the Speech engine page: English, German, French, Spanish, Italian,
+  Portuguese, Russian or Polish. Whisper listens for the language you pick; Parakeet works it out by
+  itself. A change takes effect from the next message.
+
+## 0.40.1 — 2026-11-30
+
+- The note that the addon needs the Yap-o-Matic app is now a box at the top of the addon's settings page,
+  with the goblin, and WoW's AddOns list says so in the addon's description.
+
+## 0.40.0 — 2026-11-30
+
+- The addon's settings page says the addon needs the free Yap-o-Matic app, with its website, until the
+  first dictation from the app arrives. For players who find the addon on its own.
+
+## 0.39.0 — 2026-11-30
+
+- Yap-o-Matic no longer replaces a newer copy of its addon, such as one your addon manager updated. If
+  the addon in WoW is too old to work with the app, it says so.
+
+## 0.38.0 — 2026-11-30
+
+- Yap-o-Matic now updates itself. It checks for a new version every few hours, downloads it in the
+  background and installs it while WoW isn't running (or the next time it starts), never while you play.
+- A new installer, `YapOMatic-win-Setup.exe`. It installs into `%LOCALAPPDATA%\YapOMatic` and replaces
+  an older install, keeping your settings. The speech files are now kept in `%APPDATA%\YapOMatic`, beside
+  the settings; coming from an older install, they download once more.
+- Uninstalling now removes the speech files (about 2 GB) along with the app. Your settings and debug
+  recordings stay.
+
+## 0.37.1 — 2026-11-30
+
+- The Whisper speech model is now downloaded from one fixed version of its source, like the other
+  downloads, so a change upstream can't affect new installs.
+
+## 0.37.0 — 2026-11-29
+
+- The status label and the confirm box use the same font, Noto Sans, which now comes with the addon. WoW
+  picks up the new font file after a full restart of the game.
+- The confirm box's width can be changed: in `/yom move` (or *Place the box*), drag the box's bottom-right
+  corner, then click Done. `/yom move reset` puts the width back too.
+
+## 0.36.11 — 2026-11-29
+
+- The confirm box shows the chat it goes to without "To" in front, and says which keys do what in a small
+  line under the text. It and the status label are a little taller (36), with a bigger goblin.
+
+## 0.36.10 — 2026-11-29
+
+- The status label is as wide as its text again; it keeps the confirm box's colour and height.
+- The level bars while you talk are taller and react more: quiet speech moves them a good way, ordinary
+  speech fills them.
+
+## 0.36.9 — 2026-11-29
+
+- The status label looks like the confirm box, so the box opening over it reads as one thing: the same
+  width and height, the same colour, and no shadow or outline.
+
+## 0.36.8 — 2026-11-29
+
+- The status label is exactly as tall as the confirm box: the addon now tells the app how WoW scales its
+  interface, instead of the app working it out from WoW's UI Scale setting, which came out different on
+  WoW: Forever. Takes effect after a `/reload`.
+
+## 0.36.7 — 2026-11-29
+
+- The status label and the confirm box are placed in game now: type `/yom move` (or click *Place the box*
+  in the addon's options), drag the box where you want it and click Done. The box opens there straight
+  away, and the label follows after a reload, which it offers. `/yom move reset` puts both back at the top
+  in the middle.
+- The app's own label positions and *Drag to place* are gone; *Status on screen* is just on or off.
+- The app no longer types a `/yap@` line before dictations.
+
+## 0.36.6 — 2026-11-28
+
+- The confirm box is one row, as tall as the status label: the goblin, where it goes, the text and the keys
+  side by side, so it covers the label exactly as it opens. `/yom fix`'s box asks "What did you say?".
+
+## 0.36.5 — 2026-11-28
+
+- The confirm box really opens in the same place as the status label now. The app used to tell the addon
+  through a file that WoW kept reading an old copy of; now it types a short `/yap@` line before a
+  dictation whenever the label has moved, and the box follows straight away, without a `/reload`.
+- The status label is placed and sized in WoW's window rather than the whole screen, so it lines up and
+  matches WoW's size in a window that doesn't fill the screen too.
+
+## 0.36.4 — 2026-11-28
+
+- The status label and the confirm box are smaller, in WoW's own proportions: about the height of the
+  chat box, with text the size of WoW's.
+- With *Confirm before sending* on, the status label goes away as the confirm box opens, instead of
+  covering it. Yap-o-Matic reads that setting from the addon's saved settings, so turning it on or off
+  takes effect for the label after a `/reload`.
+
+## 0.36.3 — 2026-11-28
+
+- The status label is drawn at WoW's size, so it matches the confirm box, and it follows WoW's *UI Scale*
+  setting. Yap-o-Matic reads it from WoW's settings file (`WTF\Config.wtf`), which the game saves when you
+  log out, so a change shows at your next login. Without that file the label follows Windows' scaling.
+
+## 0.36.2 — 2026-11-28
+
+- The confirm box opens in the same place as the status label, not under it.
+
+## 0.36.1 — 2026-11-28
+
+- The confirm box's text is light on a dark field: dark on light was hard to read in game.
+- The confirm box (and `/yom fix`'s) opens next to the status label, wherever you've put it: just under
+  it, or just over it if the label is at the bottom. After moving the label, `/reload` in WoW moves the
+  box too.
+
+## 0.36.0 — 2026-11-28
+
+- The status label over the game has a new look: a rounded dark pill with the goblin, a coloured dot
+  and red level bars while you talk, and "Typing it up…" while it works. The old flat bar is still
+  there: *Talking* → *Status look* → Classic.
+- The addon's confirm box and `/yom fix` box are restyled to match: a rounded dark card with the
+  goblin, the chat it goes to in that chat's colour, how many parts are left, and the keys to press.
+  The old box is still there: Options → AddOns → Yap-o-Matic → *Box style* → Classic.
+
+## 0.35.5 — 2026-11-28
+
+- The guide's *Quick guide* is now four numbered steps (press the talk key, say where it goes then the
+  message, stop talking or press again, and how to check messages before they're sent), followed by tips
+  on the cancel words, why a channel word comes first by default, and "slash" for emotes and commands.
+
 ## 0.35.4 — 2026-11-28
 
 - Yap-o-Matic is licensed under the GNU General Public License v3. The licence, and the credits for

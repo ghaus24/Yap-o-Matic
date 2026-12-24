@@ -6,6 +6,29 @@ public class AddonLuaTests
     readonly AddonLua _lua = AddonLua.FromRepo();
 
     [Fact]
+    public void PickWhisper_picks_among_the_names_given()
+    {
+        string[] names = ["Gromash Ironhand", "Grim Stone"];
+        Assert.Equal(("Gromash Ironhand", (IReadOnlyList<string>?)null), _lua.PickWhisper("Whisper Gromish, hi", names));
+        Assert.Null(_lua.PickWhisper("Guild, hi", names));
+        var tie = _lua.PickWhisper("Whisper Girthquake, hi", ["Girthquake Tremor", "Girthquake Stone"]);
+        Assert.Null(tie!.Value.Name);
+        Assert.Equal(2, tie.Value.Ties!.Count);
+    }
+
+    [Fact]
+    public void Kind_says_whether_the_addon_takes_a_dictation_by_the_saved_settings()
+    {
+        var lua = AddonLua.FromRepo();
+        Assert.Equal("message", lua.Kind("Guild, hi"));
+        Assert.Equal("error", lua.Kind("Hello there"));
+        Assert.Equal("cancel", lua.Kind("Guild, hi, scratch that"));
+        Assert.True(lua.UseSaved("""YapOMaticDB = { default = "GUILD", channelWords = { ["gilde"] = "GUILD" } }"""));
+        Assert.Equal("message", lua.Kind("Hello there", saved: true));
+        Assert.Equal("message", lua.Kind("Gilde, hallo", saved: true));
+    }
+
+    [Fact]
     public void Cleanup_applies_the_default_corrections_and_slang()
     {
         Assert.Equal("Guild, LFM, need DPS, lol", _lua.Cleanup("Guild, L F M, need D P S, LOL."));

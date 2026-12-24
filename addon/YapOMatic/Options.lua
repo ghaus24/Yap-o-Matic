@@ -14,9 +14,13 @@ local function scrollPage(delta)
   scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), top)))
 end
 scroll:SetScript("OnMouseWheel", function(_, delta) scrollPage(delta) end)
-local content = CreateFrame("Frame", nil, scroll)
+local page = CreateFrame("Frame", nil, scroll)
+page:SetSize(630, 1000) -- height set by showAppNote, once the layout is done
+scroll:SetScrollChild(page)
+-- The settings themselves, moved down while the box saying the addon needs the app is shown.
+local content = CreateFrame("Frame", nil, page)
 content:SetSize(630, 1000) -- height set once the layout is done
-scroll:SetScrollChild(content)
+content:SetPoint("TOPLEFT")
 
 local loaders, savers = {}, {} -- loaders: settings -> widgets; savers: widgets -> db
 local dirty = false
@@ -27,8 +31,8 @@ local function setDirty(on)
   if saveButton then saveButton:SetEnabled(on) end
 end
 
-local function label(template, s, width)
-  local fs = content:CreateFontString(nil, "ARTWORK", template)
+local function label(template, s, width, parent)
+  local fs = (parent or content):CreateFontString(nil, "ARTWORK", template)
   fs:SetJustifyH("LEFT")
   if width then fs:SetWidth(width); fs:SetWordWrap(true) end
   fs:SetText(s)
@@ -126,11 +130,41 @@ end
 local function save()
   local db = ns.GetDB()
   if not db then return end
+  local mode = db.mode
   for _, f in ipairs(savers) do f(db) end
   setDirty(false)
+  if db.mode ~= mode and ns.ModeChanged then ns.ModeChanged() end
 end
 
-label("GameFontNormalLarge", "Yap-o-Matic"):SetPoint("TOPLEFT", 16, -10)
+-- The title and the line under it stay at the top: they're on the page, not on the settings that move down.
+label("GameFontNormalLarge", "Yap-o-Matic", nil, page):SetPoint("TOPLEFT", 16, -10)
+
+-- Until a dictation from the app has arrived, a box under the title says the addon needs the app: for a player
+-- who found it on CurseForge (docs/adr/0002, rule 5). Here only, never in chat; the app is free, so no advert.
+local APPBOX_H = 70
+local appBox = CreateFrame("Frame", nil, page, "BackdropTemplate")
+appBox:SetPoint("TOPLEFT", 16, -56)
+appBox:SetSize(600, APPBOX_H)
+appBox:SetBackdrop({
+  bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+  edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+  edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+})
+appBox:SetBackdropColor(0.28, 0.18, 0, 0.9)
+appBox:SetBackdropBorderColor(1, 0.82, 0, 1)
+local appIcon = appBox:CreateTexture(nil, "ARTWORK")
+appIcon:SetTexture("Interface\\AddOns\\YapOMatic\\Icon")
+appIcon:SetSize(42, 42)
+appIcon:SetPoint("LEFT", 10, 0)
+local appHead = appBox:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+appHead:SetPoint("TOPLEFT", appIcon, "TOPRIGHT", 12, -2)
+appHead:SetText("Needs the Yap-o-Matic app")
+local appText = appBox:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+appText:SetPoint("TOPLEFT", appHead, "BOTTOMLEFT", 0, -6)
+appText:SetWidth(520)
+appText:SetJustifyH("LEFT")
+appText:SetText("Free, for Windows. It turns your speech into text and sends it here. Get it at |cffffd100yapomatic.com|r")
+panel.appText = appText
 
 -- Save and Restore defaults don't scroll: they sit left of the Settings window's Close button
 -- (see placeButtons), or in a bar under the scroll area if that button isn't there.
@@ -148,18 +182,50 @@ saveButton:SetText("Save")
 saveButton:SetScript("OnClick", save)
 tip(saveButton, "Save", "Applies your changes right away. The lists are saved in the list window.")
 
-label("GameFontHighlightSmall", "How the messages you speak are sent to chat. Click Save to apply changes.", 600)
+label("GameFontHighlightSmall", "Configure how the messages you speak are sent to chat. Click Save to apply changes.", 600, page)
   :SetPoint("TOPLEFT", 16, -34)
 y = -62
 
 ------------------------------------------------------------------------------------------------
 heading("Sending")
-checkbox("Confirm before sending (Enter sends, Esc discards)",
+checkbox("Confirm before sending (talk key sends, twice drops)",
   function(s) return s.mode == "confirm" end,
   function(db, on) db.mode = on and "confirm" or "auto" end,
   "Off: your message is sent as soon as you stop talking.\n\n"
-  .. "On: your message appears in a box first, so you can check or fix it. Press Enter to send it, or Esc to throw it away. "
-  .. "Ending a message with \"send it\" sends it straight away, even with this on.")
+  .. "On: your message appears in a box first, so you can check it. The box doesn't take your keyboard, so you "
+  .. "keep playing. Press your talk key to send it, or press it twice quickly to throw it away; the app's cancel "
+  .. "key throws it away too. To fix a word, press Enter: the box takes the keyboard, then Enter sends and Esc "
+  .. "throws it away. Ending a message with \"send it\" sends it straight away, even with this on.")
+checkbox("Ask who unsure whispers are for",
+  function(s) return s.askUnsureNames end, function(db, on) db.askUnsureNames = on end,
+  "When a whisper's name was misheard and Yap-o-Matic isn't sure who you meant, the message waits in the box "
+  .. "with a numbered list of the closest names, even with Confirm before sending off. Say a number (\"two\") "
+  .. "or click a name to send it to them, or say \"cancel\" to throw it away. Only players Yap-o-Matic has seen "
+  .. "are listed: when nobody sounds close, nothing is sent. Two players who sound exactly alike are always "
+  .. "asked about.\n\nOff: it goes to the closest name straight away.")
+local STYLES = { { "modern", "Modern" }, { "classic", "Classic" } }
+local styleChoice = "modern"
+local styleDrop
+styleDrop = dropdown("Theme", STYLES, function() return styleChoice end,
+  function(c) styleChoice = c; styleDrop:GenerateMenu() end,
+  "How Yap-o-Matic's HUD looks in game: the confirm box, the /yom fix box and the list of names for an unsure whisper.\n\n"
+  .. "Modern: rounded dark cards with the goblin, and the chat a message goes to in that chat's colour.\n\n"
+  .. "Classic: plain boxes in the style of a tooltip, as before.")
+local moveButton = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+moveButton:SetSize(120, 22)
+moveButton:SetPoint("LEFT", styleDrop, "RIGHT", 16, 0)
+moveButton:SetText("Move HUD")
+moveButton:SetScript("OnClick", function()
+  if SettingsPanel and SettingsPanel:IsShown() and HideUIPanel then HideUIPanel(SettingsPanel) end
+  if ns.MoveBox then ns.MoveBox() end
+end)
+tip(moveButton, "Move HUD", "Shows Yap-o-Matic's HUD so you can place it. Drag the confirm box where it should open, and its "
+  .. "bottom-right corner to set its width; the Yap-o-Matic app shows its status label in the same place, after a reload. "
+  .. "The list of names for an unsure whisper follows the box, or drag it somewhere of its own; its corner sets its width. "
+  .. "Then click Save above the box. "
+  .. "Same as /yom move; /yom move reset puts it all back at the top in the middle.")
+loaders[#loaders + 1] = function(s) styleChoice = s.boxStyle or "modern"; styleDrop:GenerateMenu() end
+savers[#savers + 1] = function(db) db.boxStyle = styleChoice end
 checkbox("Debug: show what each dictation was understood as",
   function(s) return s.debug end, function(db, on) db.debug = on end,
   "Adds a line to your chat window for every message: what was heard and where it went. Only you can see it. "
@@ -216,6 +282,10 @@ checkbox("Remove quote marks",
   function(s) return s.stripQuotes end, function(db, on) db.stripQuotes = on end,
   "Speech recognition often puts \"quote marks\" around words for no reason, which makes chat look like a bot wrote it. "
   .. "This removes double quotes and keeps the words inside them. Apostrophes (don't, Thrall's) are kept.")
+checkbox("Remove commas",
+  function(s) return s.stripCommas end, function(db, on) db.stripCommas = on end,
+  "Speech recognition puts commas where you pause, which looks stiff in chat. This removes them all "
+  .. "(\"ok, on my way\" becomes \"ok on my way\"). Commas in numbers (1,000) are kept, and channel words still work.")
 
 local CASES = { { "normal", "As heard" }, { "first", "Lowercase the first letter" }, { "all", "All lowercase" } }
 local caseChoice = "normal"
@@ -260,7 +330,17 @@ checkbox("Fix misheard player names",
   .. "\"Whisper Thral, hi\" goes to Thrall, and \"Jayna\" in a message becomes \"Jaina\". Turn on Debug to see each fix.")
 lists({ "names", "nicknames", "learnFrom" })
 
-content:SetHeight(-y + 10)
+local contentHeight = -y + 10
+content:SetHeight(contentHeight)
+
+local function showAppNote()
+  panel.needsApp = not ns.HeardFromApp()
+  appBox:SetShown(panel.needsApp)
+  local shift = panel.needsApp and APPBOX_H + 2 or 0 -- the sections start at -62, below the line under the title
+  content:SetPoint("TOPLEFT", 0, -shift)
+  page:SetHeight(contentHeight + shift)
+end
+showAppNote()
 
 local function closeSettings()
   if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
@@ -296,7 +376,7 @@ end
 
 -- The Settings window calls these on canvas panels (every addon here defines them).
 panel.OnCommit = function() promptIfUnsaved("closed") end
-panel.OnRefresh = function() countLists(); if not dirty then load() end end
+panel.OnRefresh = function() showAppNote(); countLists(); if not dirty then load() end end
 panel.OnDefault = function() load(ns.Defaults); setDirty(true) end
 -- Beside Close, the buttons are children of the Settings window (our page's area may clip
 -- them), so they're shown and hidden with our page. Only frames are added there; none of

@@ -51,6 +51,13 @@ msg("Sat, hello", nil, "Sat, hello")                       -- 3 letters: exact o
 msg("Fell, hi", nil, "Fell, hi")                           -- 1 from yell and from tell: tie
 eq(P("Replying sure", none).target, "REPLY", "none: any first word is tried")
 eq(P("Gild anyone around", none).target, "GUILD", "none: fuzzy without punctuation")
+-- A channel word run into the next word is split off when the rest starts with a capital.
+msg("WhisperZipSlaw, what's up?", "WHISPER:Zipslaw", "what's up?")
+eq(P("WhisperZipSlaw, what's up?", none).target, "WHISPER:Zipslaw", "none: glued whisper split")
+eq(table.concat(P("WhisperZip Slaw, hi", none).whisperWords, " "), "Zip Slaw, hi", "glued: name words kept for Core")
+msg("GuildAnyone up for keys?", "GUILD", "Anyone up for keys?")
+msg("Guildmaster says hi", nil, "Guildmaster says hi")     -- small letter after: one word
+msg("GGs everyone", nil, "GGs everyone")                   -- "g" is too short to split off
 -- By sound: letters that sound alike (d/t, i/y, b/p) are a quarter of an edit each.
 eq(ns.SoundDistance("pardi", "party"), 0.5, "sound distance: two sound-alike letters")
 eq(ns.SoundDistance("cardi", "party"), 1.5, "sound distance: one other letter and two sound-alike")
@@ -102,6 +109,14 @@ eq(ns.ApplyCase("Hello Jaina, LFM", case("first")), "hello Jaina, LFM", "case fi
 eq(ns.ApplyCase("LFM for BRD", case("first")), "LFM for BRD", "case first keeps slang")
 eq(ns.ApplyCase("Hello Jaina, I need DPS. OK?", case("all")), "hello jaina, i need DPS. ok?", "case all keeps slang")
 eq(ns.ApplyCase((ns.FixNames("Hi Jayna", { "Jaina" })), case("all")), "hi jaina", "case all after a fixed name")
+
+-- Commas, dropped at the same last step when asked; numbers keep theirs.
+local commas = setmetatable({ stripCommas = true }, { __index = ns.Defaults })
+eq(ns.ApplyCase("Hello Jaina, LFM", ns.Defaults), "Hello Jaina, LFM", "commas kept by default")
+eq(ns.ApplyCase("Ok, so, on my way, brb", commas), "Ok so on my way brb", "commas removed")
+eq(ns.ApplyCase("WTS for 1,000 gold, or 1,000,000", commas), "WTS for 1,000 gold or 1,000,000", "number commas kept")
+eq(ns.ApplyCase("Hello, Jaina", setmetatable({ stripCommas = true, case = "all" }, { __index = ns.Defaults })),
+  "hello jaina", "commas and case together")
 
 -- What a correction teaches: the stretches that differ, as "heard=written", then case-only words.
 local function diff(heard, meant)
@@ -193,11 +208,51 @@ end
 eq(pick("Girthquake Termor. How you doing?", forever), "Girthquake Tremor|How you doing?", "pick full name")
 eq(pick("Jayna, hi", forever), "Jaina Proudmoore|hi", "pick by first name")
 eq(pick("Girthquake, hi", forever), "tie 2", "pick tie")
+local twice = { "Kazooka ZoomZoom", "Kazooka Zoomzoom" } -- a nickname typed with other capitals than the game's
+eq(pick("Kazooka, Zoom, Zoom, hey.", twice), "Kazooka ZoomZoom|hey.", "one player in two capitalizations isn't a tie")
+eq(pick("Kazooka, hey", twice), "Kazooka ZoomZoom|hey", "nor by first name")
+eq(ns.MatchName("Kazooka", twice, "whisper"), "Kazooka ZoomZoom", "MatchName: nor in the message")
 eq(pick("Earthquake tremor. This is a test.", { "Girthquake Tremor" }), "Girthquake Tremor|This is a test.", "heard 'Earthquake tremor'")
 eq(pick("Gurthkwake Tremer, hi", { "Girthquake Tremor" }), "Girthquake Tremor|hi", "first name matched alone, near surname kept out of the message")
 eq(pick("Garrosh Hellscream, hi", forever), "Garrosh Hellscream|hi", "unknown full name kept")
 eq(pick("Thrall, hi there", { "Thrall" }), "Thrall|hi there", "a name without a surname doesn't take the message's first word")
 eq(pick("Thral hi there", { "Thrall" }), "Thrall|hi there", "nor when it's misheard and no comma follows")
+
+-- A choice from the box's numbered list of names, however Whisper wrote it.
+eq(ns.PickNumber("Two."), 2, "pick: two")
+eq(ns.PickNumber("2"), 2, "pick: a digit")
+eq(ns.PickNumber("Too."), 2, "pick: too")
+eq(ns.PickNumber("For."), 4, "pick: for")
+eq(ns.PickNumber("Number three."), 3, "pick: number three")
+eq(ns.PickNumber("The second."), 2, "pick: the second")
+eq(ns.PickNumber("#5"), 5, "pick: #5")
+eq(ns.PickNumber("Six."), nil, "pick: six isn't a choice, the list stops at five")
+eq(ns.MAX_CHOICES, 5, "pick: five names at most")
+eq(ns.PickNumber("Cancel."), "drop", "pick: cancel drops")
+eq(ns.PickNumber("No one."), "drop", "pick: no one drops")
+eq(ns.PickNumber("Guild, two of us"), nil, "pick: a message isn't a choice")
+eq(ns.PickNumber("Thank you."), nil, "pick: other short words aren't")
+local _, _, _, _, offered = ns.PickWhisper({ "Girthquake,", "hi" }, forever)
+eq(offered and #offered, 2, "choices: the two Girthquakes, and no name only heard")
+local _, _, _, _, none2 = ns.PickWhisper({ "Zorbajorb,", "McFlorbajorb.", "Hello?" }, forever)
+eq(none2 and #none2, 0, "choices: nobody known sounds close, nothing offered")
+
+-- A name heard across several words, run together, or with a digit; scored by sound against whole names.
+local function pick4(text, list)
+  local ws = {}; for x in text:gmatch("%S+") do ws[#ws + 1] = x end
+  local n, rest, t, unsure = ns.PickWhisper(ws, list)
+  return t and ("tie " .. #t) or (n .. "|" .. rest .. (unsure and "|unsure" or ""))
+end
+local town = { "Cow Pie", "Howie Doodle", "Jo Mo", "Iwo Jima", "Wanna Bettor", "Ragecage Foreripper", "Bearack Joebama" }
+eq(pick4("how we doodle, I'm in town.", town), "Howie Doodle|I'm in town.", "several heard words beat a one-word first-name match")
+eq(pick4("wanna bet, or not? Hi.", town), "Wanna Bettor|not? Hi.", "a name across a comma")eq(pick4("Rage Cage 4 Ripper, hey", town), "Ragecage Foreripper|hey", "a digit read as a word")
+eq(pick4("BearRackJobama, hey", town), "Bearack Joebama|hey", "both names heard as one word")
+eq(pick4("how, hi there", { "Cow Pie", "Jo Mo" }), "Cow Pie|hi there|unsure", "a short word one letter off a first name is unsure")
+eq(pick4("Garrosh Hellscream, hi", forever), "Garrosh Hellscream|hi|unsure", "a name nobody knows is unsure")
+eq(pick4("Frostmourne, hi there", forever), "Frostmourne|hi there|unsure", "one unknown word before a comma stays one word")
+eq(pick4("Grimlok Stonefist hi there", forever), "Grimlok Stonefist|hi there|unsure", "otherwise an unknown name is two words")
+eq(pick4("Jaina Proudmoore, hi", forever), "Jaina Proudmoore|hi", "an exact name is sure")
+eq(pick4("Girthquake Termor. Hi", forever), "Girthquake Tremor|Hi", "the surname settles a shared first name")
 
 eq(ns.FixNames("tell Termor hi", forever), "tell Tremor hi", "surname in message fixed")
 

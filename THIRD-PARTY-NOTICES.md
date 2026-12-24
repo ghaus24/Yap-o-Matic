@@ -11,11 +11,14 @@ These libraries are inside the installer and the installed program folder.
 |---|---|---|---|
 | [Whisper.net](https://github.com/sandrohanea/whisper.net) 1.9.1 (with its runtime packages) | Running Whisper from C# | MIT | Copyright (c) 2024 sandrohanea |
 | [whisper.cpp / ggml](https://github.com/ggml-org/whisper.cpp), inside Whisper.net's runtime | The Whisper speech engine | MIT | Copyright (c) 2023-2026 The ggml authors |
-| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.1 | Running the Parakeet speech engine | Apache-2.0 | Copyright 2019-2023 Xiaomi Corporation |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.3 | Running the Parakeet speech engine | Apache-2.0 | Copyright 2019-2023 Xiaomi Corporation |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31.1 | Running the Parakeet and voice detection models | MIT | Copyright (c) Microsoft Corporation |
+| [Velopack](https://github.com/velopack/velopack) 1.2.161 (the library, and the installer, `Update.exe` and launcher it builds) | Installing, updating and uninstalling the app | MIT | Copyright (c) Velopack Ltd. |
 | [NAudio](https://github.com/naudio/NAudio) 3.3.0 | Microphone input | MIT | © Mark Heath 2026 |
 | [MoonSharp](https://github.com/moonsharp-devs/moonsharp) 2.0.0 | Reading the addon's saved settings and running its text logic in the app | BSD-3-Clause | Copyright (c) 2014-2016, Marco Mastropaolo |
 | Microsoft.Extensions.AI.Abstractions 10.2.0 and System.Numerics.Tensors 9.0.0, from [.NET](https://github.com/dotnet) | Needed by ONNX Runtime | MIT | Copyright (c) .NET Foundation and Contributors |
+| [SCOWL](http://wordlist.aspell.net/) word lists 2020.12.07, sizes 10 to 35 (`Terms\english-words.txt`, with its notice at the top) | The ordinary English words *Fix misheard game names* leaves alone | SCOWL's own permissive licence (in that file) | Copyright 2000-2018 by Kevin Atkinson |
+| [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) Regular, in the addon (`Fonts\NotoSans-Regular.ttf`, with `Fonts\OFL.txt`) | The text of the status label and the addon's confirm box | OFL-1.1 | Copyright 2022 The Noto Project Authors |
 
 ONNX Runtime carries its own notices for the components inside it. They are installed beside the
 app as `ThirdPartyNotices-OnnxRuntime.txt`, and are also in its [NuGet package](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.1) and
@@ -28,7 +31,7 @@ choose an engine, and you use them under their publishers' terms.
 
 | Component | Where from | Licence |
 |---|---|---|
-| [Whisper](https://github.com/openai/whisper) large-v3-turbo speech model, in the ggml format of whisper.cpp | [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT, Copyright (c) 2022 OpenAI |
+| [Whisper](https://github.com/openai/whisper) large-v3-turbo speech model, in the ggml format of whisper.cpp (its 8-bit file; the full-size one on an install from before 0.47.0 until it's replaced) | [huggingface.co/ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) | MIT, Copyright (c) 2022 OpenAI |
 | NVIDIA Parakeet TDT 0.6B v3 speech model (see below) | [huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8) | CC-BY-4.0 |
 | [Silero VAD](https://github.com/snakers4/silero-vad) voice detection model | github.com/snakers4/silero-vad | MIT, Copyright (c) 2020-present Silero Team |
 | NVIDIA CUDA runtime and cuBLAS (only with an NVIDIA graphics card) | [developer.download.nvidia.com](https://developer.download.nvidia.com/compute/cuda/redist/) | [NVIDIA CUDA Toolkit End User License Agreement](https://docs.nvidia.com/cuda/eula/) |
@@ -39,15 +42,14 @@ choose an engine, and you use them under their publishers' terms.
 The model was changed from NVIDIA's original: converted to ONNX and quantised to 8-bit integers by
 the sherpa-onnx project. NVIDIA does not endorse Yap-o-Matic.
 
-## Used to build the installer
-
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) by Jordan Russell and
-Martijn Laan, under the [Inno Setup License](https://jrsoftware.org/files/is/license.txt).
-
 ## Not affiliated with Blizzard
 
 World of Warcraft and Blizzard Entertainment are trademarks or registered trademarks of Blizzard
 Entertainment, Inc. Yap-o-Matic is not affiliated with or endorsed by Blizzard Entertainment.
+
+`Terms\terms-forever.tsv` lists the game's zone, place, item and spell names, read from the game's
+client data as [wago.tools](https://wago.tools/db2) publishes it, so *Fix misheard game names* can
+put them right. The names are Blizzard Entertainment's.
 
 ---
 
@@ -55,7 +57,7 @@ Entertainment, Inc. Yap-o-Matic is not affiliated with or endorsed by Blizzard E
 
 ### MIT License
 
-Applies to Whisper.net, whisper.cpp and ggml, ONNX Runtime, NAudio, the .NET libraries above,
+Applies to Whisper.net, whisper.cpp and ggml, ONNX Runtime, Velopack, NAudio, the .NET libraries above,
 Whisper and Silero VAD, each with the copyright line given in the tables.
 
 ```
@@ -329,4 +331,102 @@ Applies to sherpa-onnx.
    See the License for the specific language governing permissions and
    limitations under the License.
 
+```
+
+### SIL Open Font License 1.1 (Noto Sans)
+
+```
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
 ```

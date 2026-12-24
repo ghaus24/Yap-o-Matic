@@ -279,12 +279,17 @@ sealed class WowPicker
             null when !bundled => "This copy of the app has no addon to install.",
             null => "Find WoW first.",
             Core.AddonState.UpToDate => "Installed and up to date.",
+            Core.AddonState.Newer when AddonInstaller.BelowProtocol(install!.FlavorDirectory) =>
+                $"Version {AddonInstaller.Version(AddonInstaller.Target(install.FlavorDirectory))} is installed, which this app can't work with. Reinstall it.",
+            Core.AddonState.Newer => $"Installed and up to date (version {AddonInstaller.Version(AddonInstaller.Target(install!.FlavorDirectory))}, newer than this app's).",
             Core.AddonState.Outdated => "An older version is installed.",
             Core.AddonState.Linked => "Linked to another folder (a developer setup); left alone.",
             _ => "Not installed.",
         };
         AddonButton.Text = state == Core.AddonState.NotInstalled ? "Install addon" : "Reinstall addon";
-        AddonButton.Enabled = state is Core.AddonState.NotInstalled or Core.AddonState.Outdated or Core.AddonState.UpToDate;
+        // Not over a newer copy that works: that would downgrade it.
+        AddonButton.Enabled = state is Core.AddonState.NotInstalled or Core.AddonState.Outdated or Core.AddonState.UpToDate
+            || state == Core.AddonState.Newer && AddonInstaller.BelowProtocol(install!.FlavorDirectory);
     }
 
     void InstallAddon()

@@ -23,6 +23,16 @@ static class StartWithWindows
 
     static string Command => $"\"{Environment.ProcessPath}\"";
 
+    /// <summary>There's an entry under our name, whichever copy of the app it starts.</summary>
+    public static bool Present
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(Name) != null;
+        }
+    }
+
     public static bool Enabled
     {
         get

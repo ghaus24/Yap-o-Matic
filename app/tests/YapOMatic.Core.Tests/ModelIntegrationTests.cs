@@ -10,6 +10,7 @@ public sealed class RequiresModelFactAttribute : FactAttribute
 {
     public RequiresModelFactAttribute(string file)
     {
+        if (file == TestFiles.WhisperName) file = TestFiles.Whisper;
         if (TestFiles.Model(file) is null)
             Skip = $"{file} not found in {Downloads.ModelsFolder} (run the app once to download it).";
     }
@@ -24,6 +25,12 @@ static class TestFiles
             : ModelLocator.FindModelsDirectory(null, file);
 
     public static string? Model(string file) => ModelsDirectory(file) is { } dir ? Path.Combine(dir, file) : null;
+
+    /// <summary>What a test asks RequiresModelFact for to get Whisper.</summary>
+    public const string WhisperName = "whisper";
+
+    /// <summary>The Whisper file that's there: the app's 8-bit one, or the full-size one from before 0.47.0.</summary>
+    public static string Whisper => Downloads.WhisperFile(Downloads.LargeModel.Files[0], f => ModelsDirectory(f) is not null);
 
     /// <summary>Test speech (app/tests/YapOMatic.Core.Tests/audio; xavius.wav is a copy of a developer tool's clip).</summary>
     public static string Wav(string name) => Find(Path.Combine("app", "tests", "YapOMatic.Core.Tests", "audio", name));
@@ -90,14 +97,26 @@ public class ModelIntegrationTests
         Assert.True(max < 0.5f, $"max speech probability {max}");
     }
 
-    [RequiresModelFact("ggml-large-v3-turbo.bin")]
+    [RequiresModelFact(TestFiles.WhisperName)]
     public async Task Whisper_transcribes_test_clip()
     {
         using var t = Transcriber.Load(new TranscriberOptions(
-            TestFiles.Model("ggml-large-v3-turbo.bin")!, UseGpu: true, "en", []));
+            TestFiles.Model(TestFiles.Whisper)!, UseGpu: true, "en", []));
         var segments = await t.TranscribeAsync(DebugRecordings.ReadWav(TestFiles.Wav("guild.wav")));
         var text = TranscriptFilter.Clean(segments, []);
         Assert.Contains("Blackrock Depths", text);
         Assert.Contains("Molten Core", text);
+    }
+
+    [RequiresModelFact(TestFiles.WhisperName)]
+    public async Task Whisper_speech_language_changes_without_reloading()
+    {
+        using var t = Transcriber.Load(new TranscriberOptions(
+            TestFiles.Model(TestFiles.Whisper)!, UseGpu: true, "de", []));
+        Assert.Equal("de", t.Language);
+        await t.SetLanguageAsync("en");
+        Assert.Equal("en", t.Language);
+        var text = TranscriptFilter.Clean(await t.TranscribeAsync(DebugRecordings.ReadWav(TestFiles.Wav("guild.wav"))), []);
+        Assert.Contains("Molten Core", text); // English again after starting in German
     }
 }

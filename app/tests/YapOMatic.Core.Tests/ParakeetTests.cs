@@ -114,14 +114,14 @@ public class ParakeetModelTests
     {
         using var t = Load();
         var text = string.Join(" ", await t.TranscribeAsync(DebugRecordings.ReadWav(TestFiles.Wav("guild.wav"))));
-        // Greedy, as the app runs it, writes "molten core": the capitals came from the hotwords.
+        // Greedy writes "molten core": the capitals come from the hotwords, which only beam search uses.
         Assert.Contains("Molten Core", text, StringComparison.OrdinalIgnoreCase);
     }
 
     [RequiresModelFact(Encoder)]
     public async Task Hotword_fixes_a_name_it_otherwise_mishears()
     {
-        // Without the hint it writes "Zavius". Only beam search applies hotwords; the app decodes greedily.
+        // Without the hint it writes "Zavius". Only beam search applies hotwords.
         var clip = DebugRecordings.ReadWav(TestFiles.Wav("xavius.wav"));
         using var t = Load(new ParakeetTuning(Method: "modified_beam_search"), "Xavius");
         Assert.Contains("Xavius", string.Join(" ", await t.TranscribeAsync(clip)));

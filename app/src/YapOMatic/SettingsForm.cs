@@ -71,19 +71,17 @@ sealed class SettingsForm : HeaderlessForm
     readonly WowPicker _wow;
     readonly Row _wowRow, _addonRow;
     readonly ComboBox _overlay = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(190) };
-    static readonly (string Value, string Text)[] OverlayPositions =
-    [
-        ("TopCenter", "Top center"), ("BottomCenter", "Bottom center"),
-        ("TopLeft", "Top left"), ("TopRight", "Top right"),
-        ("BottomLeft", "Bottom left"), ("BottomRight", "Bottom right"),
-        ("Custom", "Where I dragged it"),
-        ("Off", "Off (notifications instead)"),
-    ];
-    bool _movedOverlay;
+    readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(190) };
+    readonly List<string> _languageCodes = [];
+    bool _languageChanged;
+    static readonly (string Value, string Text)[] OverlayPositions = [("Game", "On"), ("Off", "Off (notifications instead)")];
+    readonly ComboBox _overlayStyle = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(190) };
+    static readonly (string Value, string Text)[] OverlayStyles = [("Modern", "Modern"), ("Classic", "Classic")];
 
     // Speech
     readonly EnginePicker _engine;
     readonly List<(string Value, RadioDot Dot)> _engineChoices = [];
+    readonly ToggleSwitch _fixTerms;
 
     // Home
     readonly Label _statusTitle;
@@ -155,7 +153,8 @@ sealed class SettingsForm : HeaderlessForm
         // ---- Talking
         _hotkey = new HotkeyEditor(_t, allowNone: false);
         _cancel = new HotkeyEditor(_t, allowNone: true);
-        _hotkeyRow = new Row(_t, "Talk key", "Press it and talk. It stops listening when you pause, or when you press it again.", glyph: Glyph.Keyboard, right: _hotkey);
+        _hotkeyRow = new Row(_t, "Talk key", "Press it and talk. It stops listening when you pause, or when you press it again. " +
+                                                   "With Confirm before sending on in game, it also sends the box (press it twice to drop it).", glyph: Glyph.Keyboard, right: _hotkey);
         _cancelRow = new Row(_t, "Throw-away key", "Throws the message away while you're talking. Backspace while changing it sets none.", glyph: Glyph.Cross, right: _cancel);
         _level = new LevelMeter(_t) { Margin = new Padding(0, S(11), S(12), 0) };
         _silence = new Slider(_t) { Minimum = 0.5, Maximum = 5, Step = 0.1 };
@@ -166,6 +165,7 @@ sealed class SettingsForm : HeaderlessForm
         _maxLengthRow = new Row(_t, "Longest message", "", glyph: Glyph.Clock, right: new SliderInput(_t, _maxLength, "Longest message", "seconds"));
         _sounds = new ToggleSwitch(_t);
         _startup = new ToggleSwitch(_t);
+        _fixTerms = new ToggleSwitch(_t);
 
         // ---- Discord
         _discordOn = new ToggleSwitch(_t);
@@ -237,11 +237,12 @@ sealed class SettingsForm : HeaderlessForm
             var place = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
             _overlay.Margin = new Padding(0, S(4), S(8), 0);
             place.Controls.Add(_overlay);
-            if (_overlayWindow is not null) place.Controls.Add(Button("Drag to place", MoveOverlay));
             p.Controls.Add(new Card(_t, _pageWidth, "While you talk").Add(
                 new Row(_t, "Beep when listening starts and stops", null, glyph: Glyph.Volume, right: _sounds),
-                new Row(_t, "Status on screen", "A small label over the game: listening (with your mic level), working, what was sent, or what went wrong. " +
-                                                "Clicks go through it. Needs WoW in Windowed (Fullscreen) mode, its default.", glyph: Glyph.Screen, right: place)));
+                new Row(_t, "Status on screen", "A small label over the game: listening (with your mic level), working, or what went wrong. " +
+                                                "Clicks go through it. It shows where the addon's confirm box opens: to move both, type /yom move in WoW. " +
+                                                "Needs WoW in Windowed (Fullscreen) mode, its default.", glyph: Glyph.Screen, right: place),
+                new Row(_t, "Status look", "Modern: a rounded label with the goblin. Classic: the flat bar from before.", glyph: Glyph.Screen, right: _overlayStyle)));
         });
 
         _discordItem = Page("Discord", p =>
@@ -298,6 +299,14 @@ sealed class SettingsForm : HeaderlessForm
             ShowDownload();
             card.Add(dl);
             p.Controls.Add(card);
+            p.Controls.Add(new Card(_t, _pageWidth, "Language").Add(
+                new Row(_t, "Speech language", "The language you speak in. Whisper is told it; Parakeet works it out by itself. " +
+                    "Channel words like \"Guild\" are in the addon's lists, where you can add your own.", glyph: Glyph.Speech, right: _language)));
+            p.Controls.Add(new Card(_t, _pageWidth, "Game names").Add(
+                new Row(_t, "Fix misheard game names (beta)",
+                    "Before a message is sent, puts right a WoW name the speech engine got wrong, like “are you in Mogor” to Mulgore. " +
+                    "A beta feature: it knows zones and places best so far, and could rarely change a word it shouldn't. English only.",
+                    glyph: Glyph.Speech, right: _fixTerms)));
             p.Controls.Add(new Card(_t, _pageWidth, "Your own words").Add(
                 new Row(_t, "Extra words and player names", "Add your guild's name, places and slang in the game: Options > AddOns > Yap-o-Matic.", glyph: Glyph.Speech)));
         });
@@ -386,8 +395,15 @@ sealed class SettingsForm : HeaderlessForm
         _maxLength.Value = _s.MaxRecordingMs / 1000.0;
         _sounds.Checked = _s.Sounds;
         _startup.Checked = StartWithWindows.Enabled;
+        _fixTerms.Checked = _s.FixGameTerms;
+        // The offered languages, and one typed into the settings file that isn't among them, kept as it is.
+        foreach (var (code, name) in SpeechLanguages.All) { _languageCodes.Add(code); _language.Items.Add(name); }
+        if (!_languageCodes.Contains(_s.Language, StringComparer.OrdinalIgnoreCase)) { _languageCodes.Add(_s.Language); _language.Items.Add(_s.Language); }
+        _language.SelectedIndex = _languageCodes.FindIndex(c => c.Equals(_s.Language, StringComparison.OrdinalIgnoreCase));
         foreach (var o in OverlayPositions) _overlay.Items.Add(o.Text);
-        _overlay.SelectedIndex = Math.Max(0, Array.FindIndex(OverlayPositions, o => o.Value == _s.OverlayPosition));
+        _overlay.SelectedIndex = _s.OverlayPosition == "Off" ? 1 : 0; // the old positions (Top center ...) all mean on
+        foreach (var o in OverlayStyles) _overlayStyle.Items.Add(o.Text);
+        _overlayStyle.SelectedIndex = Math.Max(0, Array.FindIndex(OverlayStyles, o => o.Value == _s.OverlayStyle));
         _discordOn.Checked = _discord.ModeValue != "Off";
     }
 
@@ -414,6 +430,7 @@ sealed class SettingsForm : HeaderlessForm
         _test.Click += (_, _) => { if (_preview is null) StartPreview(); else StopPreview(); };
         foreach (var s in new[] { _silence, _noSpeech, _maxLength }) s.ValueChanged += () => { if (!_loading) _moved.Add(s); Changed(); };
         _sounds.CheckedChanged += Changed;
+        _fixTerms.CheckedChanged += Changed;
         _startup.CheckedChanged += () =>
         {
             try { if (StartWithWindows.Enabled != _startup.Checked) StartWithWindows.Enabled = _startup.Checked; ShowSaved(); }
@@ -427,6 +444,8 @@ sealed class SettingsForm : HeaderlessForm
         _wow.Path.TextChanged += (_, _) => Changed();
         _wow.AddonState.TextChanged += (_, _) => RefreshGame();
         _overlay.SelectedIndexChanged += (_, _) => Changed();
+        _language.SelectedIndexChanged += (_, _) => { _languageChanged = true; Changed(); };
+        _overlayStyle.SelectedIndexChanged += (_, _) => Changed();
 
         _saveTimer.Tick += (_, _) => SaveNow();
         _savedTimer.Tick += (_, _) => { _savedTimer.Stop(); _saveState.Text = "Changes save as you go"; _saveState.ForeColor = _t.SoftText; };
@@ -483,12 +502,14 @@ sealed class SettingsForm : HeaderlessForm
             if (_moved.Contains(_noSpeech)) t.NoSpeechTimeoutMs = (int)Math.Round(_noSpeech.Value * 1000);
             if (_moved.Contains(_maxLength)) t.MaxRecordingMs = (int)Math.Round(_maxLength.Value * 1000);
             t.Sounds = _sounds.Checked;
+            t.FixGameTerms = _fixTerms.Checked;
             t.OverlayPosition = OverlayPositions[_overlay.SelectedIndex].Value;
-            if (_movedOverlay) t.OverlayCustom = _s.OverlayCustom;
+            t.OverlayStyle = OverlayStyles[_overlayStyle.SelectedIndex].Value;
             t.DiscordMode = _discord.ModeValue;
             t.DiscordKey = _discord.Key.Value ?? t.DiscordKey;
             t.WowPath = _wow.Value;
             if (_engine.Changed) t.Engine = _engine.Value;
+            if (_languageChanged) t.Language = _languageCodes[_language.SelectedIndex];
         }
         try
         {
@@ -510,18 +531,6 @@ sealed class SettingsForm : HeaderlessForm
         _saveState.ForeColor = _t.Good;
         _savedTimer.Stop();
         _savedTimer.Start();
-    }
-
-    /// <summary>Drag the overlay into place; saved straight away.</summary>
-    public void MoveOverlay()
-    {
-        _overlayWindow?.BeginMove(custom =>
-        {
-            _s.OverlayCustom = custom;
-            _movedOverlay = true;
-            _overlay.SelectedIndex = Array.FindIndex(OverlayPositions, o => o.Value == "Custom");
-            SaveNow();
-        });
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

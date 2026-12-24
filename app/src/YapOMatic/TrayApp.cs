@@ -20,7 +20,7 @@ sealed class TrayApp : ApplicationContext, IAppHost
     readonly HotkeyWindow _hotkeys = new();
     readonly Beeper _beeper = new();
     readonly DiscordMute _discord = new();
-    readonly Overlay _overlay = new();
+    readonly Overlay _overlay = new() { FontFile = Path.Combine(BundledAddon, "Fonts", "NotoSans-Regular.ttf") };
     readonly SynchronizationContext _ui;
     DictationSettings _settings;
     DictationController? _controller;
@@ -71,7 +71,8 @@ sealed class TrayApp : ApplicationContext, IAppHost
         var settingsItem = menu.Items.Add("Open Yap-o-Matic", null, (_, _) => ShowSettings());
         settingsItem.Font = new Font(settingsItem.Font, FontStyle.Bold);
         menu.Items.Add("Setup guide…", null, (_, _) => ShowGuide());
-        menu.Items.Add("Move the status overlay…", null, (_, _) => MoveOverlay());
+        menu.Items.Add("Move the status label…", null, (_, _) => Balloon("Move the status label",
+            "In WoW, type /yom move and drag the box where you want it, then click Done and reload. The label goes there too.", ToolTipIcon.Info));
         menu.Items.Add("Open log", null, (_, _) => Open(Log.PathName));
         _debugMenu.DropDownItems.Add("Replay last dictation", null, async (_, _) => await ReplayLast());
         _debugMenu.DropDownItems.Add("Open recordings folder", null, (_, _) =>
@@ -91,17 +92,43 @@ sealed class TrayApp : ApplicationContext, IAppHost
         _settings = LoadSettings();
         SetState(DictationState.Loading, AsleepText);
 
+        _confirmKeys = new ConfirmKeys(WowInFront);
         _hotkeys.Pressed += id =>
         {
-            if (id == MainHotkeyId) _controller?.OnHotkey();
-            else if (id == CancelHotkeyId) _controller?.OnCancel();
+            // A confirm box waiting in WoW: the talk key answers it (once sends, twice drops), the cancel key drops it.
+            var answers = _confirmKeys.Pending && _controller?.State == DictationState.Idle;
+            if (id == MainHotkeyId) { if (answers) _confirmKeys.Talk(); else _controller?.OnHotkey(); }
+            else if (id == CancelHotkeyId) { if (answers) _confirmKeys.Drop(); else _controller?.OnCancel(); }
         };
 
         WatchSettingsFile();
         _wakeTimer.Tick += (_, _) => CheckAwake();
         _wakeTimer.Start();
+        _updateTimer.Tick += (_, _) => _ = _updater.CheckAsync();
+        _updateTimer.Start();
+        _ = CheckForUpdateSoon();
         if (firstRun) ShowGuide();
+        else if (Updater.RestartedInto is { } version)
+            Balloon("Yap-o-Matic updated", $"Now version {version}.", ToolTipIcon.Info);
         CheckAwake();
+    }
+
+    // ---- updates (installed while asleep, see CheckAwake)
+
+    readonly Updater _updater = new();
+    readonly System.Windows.Forms.Timer _updateTimer = new() { Interval = (int)TimeSpan.FromHours(4).TotalMilliseconds };
+
+    async Task CheckForUpdateSoon()
+    {
+        await Task.Delay(TimeSpan.FromMinutes(1)); // not while the app and the game are starting
+        await _updater.CheckAsync();
+    }
+
+    void ApplyUpdate()
+    {
+        _wakeTimer.Stop();
+        _tray.Visible = false; // the process exits without disposing; no dead icon left in the tray
+        _updater.ApplyAndRestart();
     }
 
     // ---- asleep while WoW isn't running
@@ -140,7 +167,12 @@ sealed class TrayApp : ApplicationContext, IAppHost
             if (_controller is null) _ = LoadModelsAsync();
             return;
         }
-        if (_controller is null || _switching || _state is DictationState.Listening or DictationState.Transcribing) return;
+        if (_controller is null)
+        {
+            if (_updater.Ready) ApplyUpdate(); // asleep: WoW isn't running and no window is open
+            return;
+        }
+        if (_switching || _state is DictationState.Listening or DictationState.Transcribing) return;
         _idleSince ??= DateTime.UtcNow;
         if (DateTime.UtcNow - _idleSince >= SleepAfter) _ = SleepAsync();
     }
@@ -297,13 +329,31 @@ sealed class TrayApp : ApplicationContext, IAppHost
                 SetState(s, StatusText(s));
                 switch (s)
                 {
-                    case DictationState.Listening: _overlay.ShowListening(); break;
+                    case DictationState.Listening:
+                        NoteWowWindow();
+                        var box = AddonBox();
+                        _overlay.BoxPlace = box.Place;
+                        _overlay.WowUnitsTall = box.UiHeight;
+                        _overlay.WowUiScale = ReadUiScale();
+                        _overlay.ShowListening();
+                        break;
                     case DictationState.Transcribing: _overlay.ShowTranscribing(); break;
                     default: _overlay.ShowIdle(); break;
                 }
             };
             _controller.Finished += AddRecent;
-            _controller.Sent += text => _overlay.ShowSent(text);
+            // The label goes as the text reaches WoW: the message shows in chat (or in the addon's confirm box,
+            // which opens where the label was), and the addon may still refuse it, so the app has nothing to add.
+            _controller.Sent += text =>
+            {
+                var confirms = AddonConfirms();
+                _overlay.Clear();
+                // What the box now holds: all of it in confirm mode, else past the first message of a long one.
+                // Nothing, when the addon will refuse the text (no channel word, say): the talk key then talks again.
+                var lines = ChatLines.Build(text).Count;
+                if (AddonRefuses(text)) { Log.Info("No confirm box: the addon will refuse this text"); lines = 0; }
+                _confirmKeys.Arm(confirms ? lines : lines - 1);
+            };
             _controller.Level += _overlay.SetLevel;
             _controller.Notice += msg =>
             {
@@ -352,7 +402,8 @@ sealed class TrayApp : ApplicationContext, IAppHost
     Transcriber LoadWhisper(int beamSize)
     {
         // On the graphics card or not at all (GpuUnavailableException): the callers turn to Parakeet.
-        return Transcriber.Load(new TranscriberOptions(Find(_settings.Model), UseGpu: true, _settings.Language, _settings.ExtraVocabulary,
+        var file = Downloads.WhisperFile(_settings.Model, f => ModelLocator.FindModelsDirectory(_settings.ModelsDirectory, f) is not null);
+        return Transcriber.Load(new TranscriberOptions(Find(file), UseGpu: true, _settings.Language, _settings.ExtraVocabulary,
             beamSize, GpuOnly: true));
     }
 
@@ -404,6 +455,25 @@ sealed class TrayApp : ApplicationContext, IAppHost
         }
     }
 
+    /// <summary>
+    /// Tells the loaded Whisper engines a changed speech language, between dictations, without reloading them.
+    /// Parakeet works the language out itself. An engine loaded later gets it from the settings.
+    /// </summary>
+    async Task ApplyLanguageAsync()
+    {
+        var language = _settings.Language;
+        foreach (var engine in _shadows.Prepend(_transcriber).OfType<Transcriber>().ToList())
+        {
+            if (engine.Language == language) continue;
+            try
+            {
+                await Task.Run(() => engine.SetLanguageAsync(language));
+                Log.Info($"{engine.Name}: speech language now {language}");
+            }
+            catch (Exception ex) { Log.Error($"{engine.Name}: couldn't change the speech language to {language}", ex); }
+        }
+    }
+
     /// <summary>(Re)reads settings and (re)registers hotkeys; a different speech engine is switched to.</summary>
     void ApplySettings()
     {
@@ -412,7 +482,7 @@ sealed class TrayApp : ApplicationContext, IAppHost
         _wow = default; // the game's folder may have changed
         _beeper.Enabled = _settings.Sounds;
         _overlay.Position = _settings.OverlayPosition;
-        _overlay.Custom = _settings.OverlayCustom;
+        _overlay.Style = _settings.OverlayStyle;
         if (_overlay.Position == "Off") _overlay.Hide();
         _debugMenu.Visible = _settings.DebugRecordings;
         ReportUnknownSettings();
@@ -424,10 +494,16 @@ sealed class TrayApp : ApplicationContext, IAppHost
         {
             _discord.Configure(_settings);
             var delivery = new WowDelivery(_settings);
+            _delivery = delivery;
+            _overlay.GameArea ??= () => NativeInput.ClientArea(_wowWindow);
             _controller.Reconfigure(_settings, delivery);
             // With the window open, its Game page already says so.
             if (delivery.Install is { } install)
+            {
+                _flavor = install.FlavorDirectory;
+                _overlay.WowUiScale = ReadUiScale();
                 InstallAddonIfNeeded(install.FlavorDirectory);
+            }
             else if (_settingsForm is not { IsDisposed: false })
                 Balloon("WoW: Forever not found", "Double-click the tray icon and pick the game's folder on the Game page.", ToolTipIcon.Warning);
 
@@ -444,6 +520,7 @@ sealed class TrayApp : ApplicationContext, IAppHost
             }
             SetState(_controller.State, StatusText(_controller.State)); // a dictation may be running (window closed mid-dictation)
             _ = SwitchEngineAsync();
+            _ = ApplyLanguageAsync();
             Log.Info($"Ready. Hotkey {main.Display}, mic '{_settings.Microphone ?? "default"}', " +
                      $"silence {_settings.SilenceTimeoutMs} ms, Discord {_settings.DiscordMode} {_settings.DiscordKey}");
         }
@@ -470,12 +547,25 @@ sealed class TrayApp : ApplicationContext, IAppHost
 
     internal static string BundledAddon => Path.Combine(AppContext.BaseDirectory, "addon", AddonInstaller.Name);
 
-    /// <summary>Installs or updates the addon that ships with this build (never through a link).</summary>
+    string? _protocolWarned;
+
+    /// <summary>Installs or updates the addon that ships with this build (never through a link, never over a newer copy).</summary>
     void InstallAddonIfNeeded(string flavor)
     {
         try
         {
             var state = AddonInstaller.State(BundledAddon, flavor);
+            if (state is AddonState.Newer or AddonState.Linked)
+            {
+                // Left alone (never downgraded); said once if it's too old a protocol to work with this app.
+                if (AddonInstaller.BelowProtocol(flavor) && _protocolWarned != flavor)
+                {
+                    _protocolWarned = flavor;
+                    Log.Info($"The addon in {AddonInstaller.Target(flavor)} speaks protocol {AddonInstaller.Protocol(AddonInstaller.Target(flavor)) ?? 0}; this app needs {AddonInstaller.MinProtocol}");
+                    Balloon("Addon too old for this app", "Reinstall the addon from Yap-o-Matic's Game page, or update it in your addon manager.", ToolTipIcon.Warning);
+                }
+                return;
+            }
             if (state is not (AddonState.NotInstalled or AddonState.Outdated)) return;
             AddonInstaller.Install(BundledAddon, flavor);
             Log.Info($"{(state == AddonState.NotInstalled ? "Installed" : "Updated")} the addon in {AddonInstaller.Target(flavor)}");
@@ -489,22 +579,79 @@ sealed class TrayApp : ApplicationContext, IAppHost
         }
     }
 
-    SettingsForm? _settingsForm;
+    string? _flavor;
+    WowDelivery? _delivery;
+    IntPtr _wowWindow;
 
-    void MoveOverlay()
+    /// <summary>WoW's window, when it's the one in front as a dictation starts: the label is placed and sized in it.</summary>
+    void NoteWowWindow()
     {
-        // With the settings window open, it owns the setting (its Save would overwrite ours).
-        if (_settingsForm is { IsDisposed: false }) { _settingsForm.MoveOverlay(); return; }
-        _overlay.BeginMove(custom =>
-        {
-            var s = LoadSettings();
-            s.OverlayPosition = "Custom";
-            s.OverlayCustom = custom;
-            SettingsStore.Save(SettingsStore.DefaultPath, s);
-            _settings = s;
-            _appliedWriteTime = File.GetLastWriteTimeUtc(SettingsStore.DefaultPath);
-        });
+        if (_delivery?.Install is { } install
+            && string.Equals(NativeInput.ForegroundProcessPath(), install.ExePath, StringComparison.OrdinalIgnoreCase))
+            _wowWindow = NativeInput.ForegroundWindow();
     }
+    (string Signature, AddonNames.BoxSettings Box) _box = ("", new(false, null));
+
+    /// <summary>
+    /// The addon's confirm mode and where its box opens, from its saved settings (re-read when WoW saves them
+    /// again: at /reload or logout).
+    /// </summary>
+    AddonNames.BoxSettings AddonBox()
+    {
+        if (_flavor is null) return _box.Box;
+        try
+        {
+            var signature = string.Join("|", AddonNames.Files(_flavor).Select(f => f.FullName + "@" + f.LastWriteTimeUtc.Ticks));
+            if (signature != _box.Signature) _box = (signature, AddonNames.ReadBox(_flavor));
+        }
+        catch (Exception ex) { Log.Error("Couldn't read the addon's settings", ex); }
+        return _box.Box;
+    }
+
+    bool AddonConfirms() => AddonBox().Confirm;
+
+    // The addon's Parse.lua with the player's saved settings, re-read when WoW saves them again.
+    (string Signature, AddonLua? Lua) _addonParse = ("", null);
+
+    /// <summary>
+    /// Will the addon refuse this text, so no confirm box opens? By its own Parse.lua and the channel words and
+    /// default channel saved at the last /reload or logout. False when that can't be told.
+    /// </summary>
+    bool AddonRefuses(string text)
+    {
+        if (_flavor is null) return false;
+        try
+        {
+            var files = AddonNames.Files(_flavor).OrderByDescending(f => f.LastWriteTimeUtc).ToList();
+            var signature = string.Join("|", files.Select(f => f.FullName + "@" + f.LastWriteTimeUtc.Ticks));
+            if (_addonParse.Lua is null || signature != _addonParse.Signature)
+            {
+                var lua = new AddonLua(Path.Combine(AppContext.BaseDirectory, "addon", "YapOMatic", "Parse.lua"));
+                if (files.Count > 0) lua.UseSaved(File.ReadAllText(files[0].FullName));
+                _addonParse = (signature, lua);
+            }
+            return _addonParse.Lua!.Kind(text, saved: true) != "message";
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Couldn't check the text with the addon's settings", ex);
+            return false;
+        }
+    }
+
+    readonly ConfirmKeys _confirmKeys;
+
+    bool WowInFront() => _delivery?.Install is { } install
+        && string.Equals(NativeInput.ForegroundProcessPath(), install.ExePath, StringComparison.OrdinalIgnoreCase);
+
+
+    /// <summary>
+    /// WoW's UI Scale from its Config.wtf, for the label's size. Read again as each dictation starts: the game
+    /// writes the file when you log out or exit, so a changed UI Scale reaches the label at the next login.
+    /// </summary>
+    double? ReadUiScale() => _flavor is null ? null : WowConfig.UiScale(_flavor);
+
+    SettingsForm? _settingsForm;
 
     void ShowSettings()
     {
@@ -619,9 +766,11 @@ sealed class TrayApp : ApplicationContext, IAppHost
             _watcher?.Dispose();
             _reloadTimer.Dispose();
             _wakeTimer.Dispose();
+            _updateTimer.Dispose();
             _controller?.Dispose();
             _hotkeys.Dispose();
             _overlay.Dispose();
+            _confirmKeys.Dispose();
             foreach (var s in _shadows) s.Dispose();
             _transcriber?.Dispose();
             _vad?.Dispose();

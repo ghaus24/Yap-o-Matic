@@ -40,6 +40,42 @@ public class AddonInstallerTests : IDisposable
     }
 
     [Fact]
+    public void Newer_copy_is_left_alone()
+    {
+        // The CurseForge app updated the addon ahead of this app (docs/adr/0002, rule 3).
+        var target = AddonInstaller.Target(Flavor);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "YapOMatic.toc"), "## Version: 0.10.0\n## X-YapOMatic-Protocol: 1\n");
+        Assert.Equal(AddonState.Newer, AddonInstaller.State(Bundled, Flavor)); // 0.10.0 > 0.2.0, compared as numbers
+        Assert.False(AddonInstaller.BelowProtocol(Flavor));
+
+        File.WriteAllText(Path.Combine(target, "YapOMatic.toc"), "## Version: 0.1.9\n");
+        Assert.Equal(AddonState.Outdated, AddonInstaller.State(Bundled, Flavor));
+    }
+
+    [Fact]
+    public void Protocol_is_read_from_the_installed_toc()
+    {
+        var target = AddonInstaller.Target(Flavor);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "YapOMatic.toc"), "## Version: 9.0.0\n");
+        Assert.Null(AddonInstaller.Protocol(target));
+        Assert.True(AddonInstaller.BelowProtocol(Flavor)); // from before the protocol line: counts as 0
+        File.WriteAllText(Path.Combine(target, "YapOMatic.toc"), "## Version: 9.0.0\n## X-YapOMatic-Protocol: 3\n");
+        Assert.Equal(3, AddonInstaller.Protocol(target));
+        Assert.False(AddonInstaller.BelowProtocol(Flavor));
+    }
+
+    [Fact]
+    public void Shipped_addon_meets_the_apps_protocol()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(dir!.FullName, "addon", "YapOMatic", "YapOMatic.toc"))) dir = dir.Parent;
+        var shipped = Path.Combine(dir.FullName, "addon", "YapOMatic");
+        Assert.True(AddonInstaller.Protocol(shipped) >= AddonInstaller.MinProtocol, $"no protocol line, or too low, in {shipped}");
+    }
+
+    [Fact]
     public void Linked_folder_is_never_touched()
     {
         // A developer's junction to their checkout, like the one this project uses.

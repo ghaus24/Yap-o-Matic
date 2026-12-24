@@ -5,8 +5,11 @@
 //
 //   assets/mascot-mono.png -> app/src/YapOMatic/Icons/tray-{gray,green,orange,red}.ico (tray states)
 //   assets/mascot.png      -> app/src/YapOMatic/Icons/YapOMatic.ico (exe, taskbar, Alt+Tab)
-//                             addon/YapOMatic/Icon.tga (WoW's AddOns list)
+//                             addon/YapOMatic/Icon.tga (WoW's AddOns list, and the addon's boxes)
+//   (drawn)                -> addon/YapOMatic/Round.tga (a white disc: the corners of the addon's rounded boxes)
 //   assets/combo-logo-mascot.png -> app/src/YapOMatic/Icons/combo.png (the main window's header)
+//                                   assets/combo-square.png (1024 square, for listings that crop to a square,
+//                                   such as CurseForge's project logo)
 //
 // The mascot is the goblin; logo.png is the name on a sign (the wordmark), combo-logo-mascot.png the two
 // together.
@@ -51,13 +54,31 @@ var mascot = Img.Load(Path.Combine(assets, "mascot.png"));
 var mascotArea = Img.SquareBounds(mascot);
 Img.WriteIco(Path.Combine(icons, "YapOMatic.ico"), [.. new[] { 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 }.Select(n => Img.Scale(mascot, mascotArea, n))], preview, "app");
 Img.WriteTga(Path.Combine(root, "addon", "YapOMatic", "Icon.tga"), Img.Scale(mascot, mascotArea, 64));
+// WoW has no rounded rectangles: the addon draws each corner as a quarter of this disc, tinted.
+using (var disc = new Bitmap(64, 64, PixelFormat.Format32bppArgb))
+{
+    using (var g = Graphics.FromImage(disc))
+    {
+        g.Clear(Color.Transparent);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.FillEllipse(Brushes.White, 0, 0, 64, 64);
+    }
+    Img.WriteTga(Path.Combine(root, "addon", "YapOMatic", "Round.tga"), disc);
+}
 // The main window's header: the goblin over the wordmark, big enough for 200% scaling, and trimmed to its
 // own shape so the window can lay it out without empty bands.
 var combo = Img.Load(Path.Combine(assets, "combo-logo-mascot.png"));
 Img.Trim(Img.Scale(combo, Img.SquareBounds(combo), 640)).Save(Path.Combine(icons, "combo.png"), ImageFormat.Png);
+// For listings that crop to a square (CurseForge's project logo): the combo is wider than tall, so a square
+// cut from it loses the ends of the sign. This square holds all of it, with a little room around, and is
+// transparent above and below.
+var comboSquare = Img.SquareBounds(combo);
+comboSquare.Inflate(comboSquare.Width / 25, comboSquare.Width / 25);
+Img.Scale(combo, comboSquare, 1024).Save(Path.Combine(assets, "combo-square.png"), ImageFormat.Png);
 
 if (preview is not null) Img.Scale(mascot, mascotArea, 512).Save(Path.Combine(preview, "mascot.png"), ImageFormat.Png);
-Console.WriteLine($"Wrote {icons} and addon/YapOMatic/Icon.tga" + (preview is null ? "" : $"; previews in {preview}"));
+Console.WriteLine($"Wrote {icons}, addon/YapOMatic/Icon.tga and Round.tga, assets/combo-square.png" + (preview is null ? "" : $"; previews in {preview}"));
 static class Img
 {
     /// <summary>mascot-mono's green (called lime here: it's what gets recoloured), and the dark of its lines.</summary>

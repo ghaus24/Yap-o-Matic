@@ -776,6 +776,31 @@ sealed class StepStrip : Control
     }
 }
 
+/// <summary>A line of a numbered or bulleted list: the mark, then text that wraps with a hanging indent.</summary>
+sealed class ListItem : Panel
+{
+    readonly Label _mark, _text;
+    readonly int _indent;
+
+    public ListItem(string mark, string text, Font font, Color color, int indent)
+    {
+        _indent = indent;
+        _mark = new Label { Text = mark, AutoSize = true, Font = font, ForeColor = color, UseMnemonic = false, Margin = Padding.Empty };
+        _text = new Label { Text = text, AutoSize = true, Font = font, ForeColor = color, UseMnemonic = false, Margin = Padding.Empty };
+        Controls.AddRange([_mark, _text]);
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        _mark.Location = Point.Empty;
+        _text.MaximumSize = new Size(Math.Max(1, Width - _indent), 0);
+        _text.Location = new Point(_indent, 0);
+        var h = Math.Max(_mark.Height, _text.Height);
+        if (Height != h) Height = h;
+    }
+}
+
 /// <summary>A rounded label with a dot: the state at a glance, in the header.</summary>
 sealed class StatusPill : Control
 {

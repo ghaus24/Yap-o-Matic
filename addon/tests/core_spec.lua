@@ -14,9 +14,19 @@ Fire("ADDON_LOADED", "YapOMatic")
 eq(YapOMaticDB.default, "none", "new installs require a channel word")
 YapOMaticDB.default = "last" -- most tests below rely on reusing the last channel
 
+-- Until the app has sent a dictation, the settings page says the addon needs it (docs/adr/0002, rule 5).
+ns.OpenOptions()
+eq(Category.panel.needsApp, true, "needs-the-app box before any dictation")
+eq(Category.panel.appText:GetText():find("yapomatic.com", 1, true) ~= nil, true, "needs-the-app box gives the website")
+SlashCmdList.YAPOMATIC("") -- the player typing /yap on its own opens the settings: not the app
+eq(YapOMaticDB.heardFromApp, nil, "a bare /yap isn't the app")
+
 -- Auto mode: channel words route the message.
 dict("Guild, anyone up for keys?")
 eq(last().msg, "anyone up for keys?", "guild msg"); eq(last().chatType, "GUILD", "guild type")
+eq(YapOMaticDB.heardFromApp, true, "a dictation is remembered as the app")
+Category.panel.OnRefresh()
+eq(Category.panel.needsApp, false, "needs-the-app box gone once the app has sent one")
 
 dict("Trade, WTS Arcanite Bar")
 eq(last().chatType, "CHANNEL", "trade type"); eq(last().dest, 2, "trade channel id")
@@ -84,6 +94,8 @@ eq(listed, true, "/yom names lists sources")
 YapOMaticDB.names = { "Valeera Sanguinar" }
 dict("Whisper Valera Sanguiner, hi")
 eq(last().dest, "Valeera Sanguinar", "your list matched")
+dict("WhisperValeraSanguiner, hi")
+eq(last().dest, "Valeera Sanguinar", "whisper run into the name: split, then matched")
 YapOMaticDB.nicknames = { girth = "Girthquake Tremor", ["big v"] = "Valeera Sanguinar" }
 dict("Whisper Girth, hi there")
 eq(last().dest, "Girthquake Tremor", "nickname"); eq(last().msg, "hi there", "nickname msg")
@@ -100,10 +112,34 @@ eq(last().dest, "Girthquake Tremor", "nickname works with name fixing off")
 YapOMaticDB.fixNames = true
 YapOMaticDB.names, YapOMaticDB.nicknames = {}, {}
 
+-- Names as close as each other: the box asks who it's for, and a spoken number picks.
 before = #Sent
 dict("Whisper Girthquake, hi")
-eq(#Sent, before, "two Girthquakes: not sent")
-eq(Said[#Said]:find("could be", 1, true) ~= nil, true, "tie reported")
+eq(#Sent, before, "two Girthquakes: not sent yet")
+eq(ConfirmBox.text, "hi", "tie: the message waits in the box")
+dict("Party, pulling now")
+eq(#Sent, before, "a message dictated meanwhile waits its turn")
+dict("Hm")
+eq(#Sent, before, "a few words with no channel word aren't sent while it asks")
+eq(Said[#Said]:find("Didn't catch a number", 1, true) ~= nil, true, "and it says it wanted a number")
+dict("Number 5.")
+eq(Said[#Said]:find("no 5", 1, true) ~= nil, true, "a number past the list")
+dict("Too.")
+eq(Sent[before + 1] and Sent[before + 1].dest, "Girthquake Stone", "\"too\" picks the second")
+eq(Sent[before + 1] and Sent[before + 1].msg, "hi", "picked: the message")
+eq(Sent[before + 2] and Sent[before + 2].chatType, "PARTY", "then the one that waited goes by itself")
+before = #Sent
+dict("Whisper Girthquake, hi")
+eq(ns.HelpLine(), "Say a number  ·  \"cancel\" drops", "help line: asking says to name a number")
+ns.ConfirmKey(true)
+eq(#Sent, before, "the talk key doesn't send while it asks")
+eq(Said[#Said]:find("say a number", 1, true) ~= nil, true, "it says to say a number")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+eq(last().dest, "Girthquake Tremor", "Enter picks the first")
+before = #Sent
+dict("Whisper Girthquake, hi")
+dict("Cancel")
+eq(#Sent, before, "\"cancel\" drops it")
 dict("Guild, Rexar is on")
 eq(last().msg, "Rexxar is on", "name in message fixed")
 -- Speakers in listed channels become known; others don't.
@@ -111,8 +147,14 @@ Fire("CHAT_MSG_CHANNEL", "wts", "Gromash Ironhand", "", "2. Trade - City", "", "
 Fire("CHAT_MSG_CHANNEL", "hi", "Valeera Sanguinar", "", "5. Secret", "", "", 0, 5, "Secret")
 dict("Whisper Gromish, still selling?")
 eq(last().dest, "Gromash Ironhand", "trade speaker learned")
+before = #Sent
 dict("Whisper Valera, hi")
-eq(last().dest, "Valera", "unlisted channel speaker not learned")
+eq(#Sent, before, "unlisted channel speaker not learned, so the name is unknown: not sent")
+eq(Said[#Said]:find("Nobody you know sounds like \"Valera\"", 1, true) ~= nil, true, "unknown name: says so, nothing offered")
+YapOMaticDB.askUnsureNames = false
+dict("Whisper Valera, hi")
+eq(last().dest, "Valera", "unsure names not checked: sent to the name as heard")
+YapOMaticDB.askUnsureNames = true
 -- Players who just interacted with us are known, ahead of the guild, whatever learnFrom says.
 Fire("PARTY_INVITE_REQUEST", "Mordecai Vex")
 Fire("DUEL_REQUESTED", "Brannoc Hale")
@@ -125,6 +167,13 @@ eq(knownFrom["Brannoc Hale"], "duel", "duel challenger known")
 eq(knownFrom["Selwyn Dusk"], "guild invite", "guild inviter known")
 eq(knownFrom["Orrin Pike"], "trade", "trade partner known")
 eq(pos("Mordecai Vex") < pos("Thrall Earthen"), true, "interactions rank above the guild")
+YapOMaticDB.names = { "Orrin PIKE" }
+known, knownFrom = ns.KnownNames()
+local pikes = 0
+for _, n in ipairs(known) do if n:lower() == "orrin pike" then pikes = pikes + 1 end end
+eq(pikes, 1, "a name in two capitalizations is known once")
+YapOMaticDB.names = {}
+known, knownFrom = ns.KnownNames()
 SlashCmdList.YAPOMATICCONFIG("names")
 local function said(text) for _, m in ipairs(Said) do if m:find(text, 1, true) then return true end end return false end
 eq(said("PARTY_INVITE_REQUEST: 1 seen, last Mordecai Vex"), true, "/yom names reports interaction events")
@@ -141,6 +190,17 @@ Fire("GROUP_ROSTER_UPDATE")
 known, knownFrom = ns.KnownNames()
 eq(knownFrom["Hadria Stormcall"], "left group", "member who left known")
 eq(knownFrom["Kael Ashveil"], "group", "member still in group")
+-- A busy Trade chat can't push out someone who whispered you: they're kept apart (100 speakers, 50 contacts).
+Fire("CHAT_MSG_WHISPER", "psst", "Tamsin Harrow")
+for i = 1, 150 do
+  Fire("CHAT_MSG_CHANNEL", "wts", "Seller" .. i .. " Busy", "", "2. Trade - City", "", "", 0, 2, "Trade - City")
+end
+known, knownFrom = ns.KnownNames()
+eq(knownFrom["Tamsin Harrow"], "whisper", "a whisperer stays known after 150 Trade speakers")
+eq(knownFrom["Seller150 Busy"], "channel", "the latest Trade speaker is known")
+eq(knownFrom["Seller50 Busy"], nil, "the oldest Trade speakers made room (100 kept)")
+eq(knownFrom["Seller51 Busy"], "channel", "the 100th latest is kept")
+Fire("CHAT_MSG_CHANNEL", "wts", "Gromash Ironhand", "", "2. Trade - City", "", "", 0, 2, "Trade - City") -- later tests whisper him
 GetNumGroupMembers = function() return 0 end
 UnitName = function() return nil end
 -- Logout saves friends and guild for the app; stale group and chat names aren't saved.
@@ -183,6 +243,7 @@ eq(last().msg, "first half second half", "joined parts"); eq(last().chatType, "P
 before = #Sent
 dict("Guild, " .. string.rep("word ", 120))
 eq(#Sent - before, 1, "long guild message sends one part")
+eq(ns.HelpLine(), "Enter edits  ·  talk key sends  ·  twice drops  ·  1 more after this", "help line: how many parts follow")
 ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
 ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
 eq(#Sent - before, 3, "each Enter sends the next guild part")
@@ -194,16 +255,53 @@ dict("Say, " .. string.rep("word ", 120))
 eq(#Sent - before, 1, "restricted sends one part")
 ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
 eq(#Sent - before, 2, "Enter sends next part")
+ConfirmBox.scripts.OnEscapePressed(ConfirmBox)
+eq(#Sent - before, 2, "Esc drops the last part")
 
 -- Confirm mode.
+PopupShown = nil
 SlashCmdList.YAPOMATICCONFIG("mode confirm")
+eq(PopupShown, "YAPOMATIC_RELOAD_MODE", "/yom mode offers a reload")
+PopupShown = nil
+SlashCmdList.YAPOMATICCONFIG("mode confirm")
+eq(PopupShown, nil, "no reload when the mode was already that")
 before = #Sent
 dict("Guild, check this first")
 eq(#Sent, before, "confirm mode waits")
+eq(ns.HelpLine(), "Enter edits  ·  talk key sends  ·  twice drops", "help line: which keys do what")
 eq(ConfirmBox.text, "check this first", "confirm box text")
 ConfirmBox.text = "check this first, edited"
 ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
 eq(last().msg, "check this first, edited", "confirm sends edited text")
+-- The classic box works the same way.
+YapOMaticDB.boxStyle = "classic"
+dict("Guild, the old box")
+eq(ConfirmBox.text, "the old box", "classic confirm box text")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+eq(last().msg, "the old box", "classic confirm sends")
+YapOMaticDB.boxStyle = "modern"
+-- Placed where /yom move put it.
+YapOMaticDB.place = { point = "TOPLEFT", x = 0.0289, y = -0.5951 }
+dict("Guild, where I put it")
+eq(ConfirmBox.text, "where I put it", "confirm box opens where it was placed")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+-- /yom move shows the box to drag; a dictation arriving meanwhile takes it over.
+SlashCmdList.YAPOMATICCONFIG("move")
+eq(ConfirmBox.text:find("Drag the HUD", 1, true) ~= nil, true, "/yom move shows the HUD to drag")
+dict("Guild, in the middle of placing")
+eq(ConfirmBox.text, "in the middle of placing", "a dictation takes the box from placing")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+YapOMaticDB.boxWidth = 640
+dict("Guild, at the width I set")
+eq(ConfirmBox.text, "at the width I set", "confirm box opens at the width set while placing")
+ConfirmBox.scripts.OnEnterPressed(ConfirmBox)
+YapOMaticDB.pickPlace = { point = "TOPLEFT", x = 0.1, y = -0.2 }
+YapOMaticDB.pickWidth = 420
+SlashCmdList.YAPOMATICCONFIG("move reset")
+eq(YapOMaticDB.pickPlace, nil, "/yom move reset puts the list of names back under the box")
+eq(YapOMaticDB.place, nil, "/yom move reset forgets the place")
+eq(YapOMaticDB.boxWidth, nil, "/yom move reset forgets the width")
+eq(YapOMaticDB.pickWidth, nil, "/yom move reset forgets the list's width")
 
 -- Debug log: off by default; on, it notes what each dictation became and keeps sent edits.
 eq(YapOMaticDebug, nil, "debug log off by default")
@@ -257,7 +355,34 @@ eq(entry.channel, "misheard: Kuilt -> guild (by sound)", "log: channel word matc
 dict("Whisper Girthquake, hi")
 entry = YapOMaticDebug.log[#YapOMaticDebug.log]
 eq(entry.ties ~= nil and entry.ties:find(" / ", 1, true) ~= nil, true, "log: tied names")
-eq(entry.result:find("could be", 1, true) ~= nil, true, "log: tie not sent")
+eq(entry.result, "asked who it's for", "log: a tie asks")
+eq(entry.offered, "Girthquake Tremor / Girthquake Stone", "log: the names offered")
+dict("one")
+eq(entry.picked, "1: Girthquake Tremor", "log: the name picked")
+eq(entry.sent, "hi", "log: sent once picked")
+-- /yom debug test: a whisper is logged as meant for the target, with every name it was matched against.
+local oldIsPlayer, oldUnitName = UnitIsPlayer, UnitName
+UnitIsPlayer = function(unit) return unit == "target" end
+UnitName = function(unit) if unit == "target" then return "Gromash", "Ironhand" end end
+dict("Guild, no test yet")
+eq(YapOMaticDebug.log[#YapOMaticDebug.log].targetName, "Gromash Ironhand", "log: the target's name")
+eq(YapOMaticDebug.log[#YapOMaticDebug.log].meant, nil, "log: not meant for anyone without the test")
+SlashCmdList.YAPOMATICCONFIG("debug test on")
+dict("Whisper Gromish, test")
+entry = YapOMaticDebug.log[#YapOMaticDebug.log]
+eq(entry.meant, "Gromash Ironhand", "test: the whisper is meant for the target")
+eq(entry.names ~= nil and #entry.names > 5, true, "test: the names it was matched against")
+eq(entry.namesFrom ~= nil and #entry.namesFrom == #entry.names, true, "test: each with its source")
+local gi
+for i, n in ipairs(entry.names) do if n == "Gromash Ironhand" then gi = i end end
+eq(gi ~= nil and entry.namesFrom[gi] or nil, "target", "test: the source lines up with its name (the target ranks first)")
+dict("Guild, not a whisper")
+eq(YapOMaticDebug.log[#YapOMaticDebug.log].meant, nil, "test: only whispers are meant for someone")
+SlashCmdList.YAPOMATICCONFIG("debug test off")
+dict("Whisper Gromish, test")
+eq(YapOMaticDebug.log[#YapOMaticDebug.log].meant, nil, "test off: not meant for anyone")
+eq(YapOMaticDebug.log[#YapOMaticDebug.log].names, nil, "test off: no name list")
+UnitIsPlayer, UnitName = oldIsPlayer, oldUnitName
 for i = 1, 510 do dict("Guild, filler " .. i) end
 eq(#YapOMaticDebug.log, 500, "debug log keeps the last 500")
 SlashCmdList.YAPOMATICCONFIG("debug log off")
@@ -315,8 +440,11 @@ local function find(pred) for _, f in ipairs(AllFrames) do if pred(f) then retur
 local function findLast(pred) local r; for _, f in ipairs(AllFrames) do if pred(f) then r = f end end; return r end
 local function open() SlashCmdList.YAPOMATICCONFIG("") end   -- OnShow loads widgets
 local function close() Category.panel.shown = false; Category.panel.scripts.OnHide(Category.panel) end
+-- The confirm box's Save is move mode's, not a list's.
+local confirmFrame = YapOMaticConfirm
+local function isSave(f) return f.text == "Save" and f.parent ~= confirmFrame end
 -- The list window (Lists.lua) loads first, so the page's Save is the last one.
-local saveBtn = findLast(function(f) return f.text == "Save" end)
+local saveBtn = findLast(isSave)
 local resetBtn = find(function(f) return f.text == "Restore defaults" end)
 local confirmBox -- the first checkbox: Confirm before sending
 
@@ -326,10 +454,12 @@ confirmBox = find(function(f) return rawget(f, "checked") ~= nil end)
 eq(confirmBox.checked, false, "confirm checkbox shows the default")
 
 -- Saving untouched widgets round-trips every setting.
+PopupShown = nil
 saveBtn.scripts.OnClick(saveBtn)
 local d = YapOMaticDB
 eq(d.default, "none", "save keeps default")
 eq(d.mode, "auto", "save keeps mode")
+eq(PopupShown, nil, "no reload offered when the mode stays")
 eq(d.channelWords["raid warning"], "RAID_WARNING", "page save leaves the lists alone")
 
 -- Closing without changes: no prompt.
@@ -357,8 +487,12 @@ eq(YapOMaticDB.mode, "auto", "discard keeps saved settings")
 open()
 eq(confirmBox.checked, false, "reopen reloads saved settings")
 tick()
+PopupShown = nil
 saveBtn.scripts.OnClick(saveBtn)
 eq(YapOMaticDB.mode, "confirm", "save applies the change")
+-- The app only sees the mode once WoW saves the settings, so a changed mode offers a reload.
+eq(PopupShown, "YAPOMATIC_RELOAD_MODE", "reload offered after the mode changes")
+eq(StaticPopupDialogs.YAPOMATIC_RELOAD_MODE.text, "Yap-o-Matic: Reload to apply.", "reload prompt wording")
 
 -- Restore defaults fills the widgets but still needs Save (here via the close prompt).
 resetBtn.scripts.OnClick(resetBtn)
@@ -391,9 +525,9 @@ local slangBtn = find(function(f) return type(f.text) == "string" and f.text:fin
 eq(slangBtn.text, "Slang (" .. #ns.Defaults.slang .. ")", "slang count")
 
 -- List window: one draft for every list, saved by its own Save.
-local listsFrame = find(function(f) return f.scripts.OnDragStart end)
-local listsSave = find(function(f) return f.text == "Save" end)
-local listsCancel = find(function(f) return f.text == "Cancel" end)
+local listsFrame = findLast(function(f) return f.scripts.OnDragStart end) -- the confirm box (made first) drags for /yom move
+local listsSave = find(isSave)
+local listsCancel = findLast(function(f) return f.text == "Cancel" end) -- Core's /yom move has one too, made first
 local restoreList = find(function(f) return f.text == "Restore this list" end)
 local function nav(title) return find(function(f) return type(f.text) == "string" and f.text:find("|c%x%x%x%x%x%x%x%x" .. title .. "|r") end) end
 local function hide() listsFrame.scripts.OnHide(listsFrame) end -- what Hide does in the game
@@ -471,7 +605,27 @@ eq(listEdit.text:find("gee = GUILD", 1, true) ~= nil, true, "after Save the wind
 hide()
 
 -- Channel fallback: None / Last / Custom with a target box.
-local dropdown = find(function(f) return rawget(f, "menuGen") ~= nil end)
+local function dropdownWith(text)
+  return find(function(f)
+    if rawget(f, "menuGen") == nil then return false end
+    for _, c in ipairs(f:Menu()) do if c.text == text then return true end end
+    return false
+  end)
+end
+
+-- Theme: Modern by default, Classic saved when picked.
+open()
+local styleDrop = dropdownWith("Classic")
+local function styleChoice(text) for _, c in ipairs(styleDrop:Menu()) do if c.text == text then return c end end end
+eq(styleChoice("Modern").isSelected(), true, "the confirm box is modern by default")
+styleChoice("Classic").select()
+saveBtn.scripts.OnClick(saveBtn)
+eq(YapOMaticDB.boxStyle, "classic", "classic theme saved")
+styleChoice("Modern").select()
+saveBtn.scripts.OnClick(saveBtn)
+hide()
+
+local dropdown = dropdownWith("Custom")
 local function choice(text) for _, c in ipairs(dropdown:Menu()) do if c.text == text then return c end end end
 SlashCmdList.YAPOMATICCONFIG("default GUILD")
 open()
@@ -494,10 +648,10 @@ eq(choice("Last").isSelected(), true, "Last selected"); eq(choice("None (require
 saveBtn.scripts.OnClick(saveBtn)
 eq(YapOMaticDB.default, "last", "Last saved")
 
--- Learn corrections and Letter case dropdowns, found by one of their choices.
+-- Learn corrections and Letter case dropdowns (with Theme and Channel fallback), found by one of their choices.
 local drops = {}
 for _, f in ipairs(AllFrames) do if rawget(f, "menuGen") ~= nil then drops[#drops + 1] = f end end
-eq(#drops, 3, "three dropdowns")
+eq(#drops, 4, "four dropdowns")
 local function dropWith(text)
   for _, f in ipairs(drops) do for _, c in ipairs(f:Menu()) do if c.text == text then return f end end end
 end
@@ -527,7 +681,7 @@ for _, f in ipairs(AllFrames) do
     eq(Tip.shown, false, "tooltip hides on leave")
   end
 end
-eq(hovered, 5 + 3 + 1 + 2 + 9 + 9, "every option has a hover description") -- checkboxes, dropdowns, custom box, save + reset, list buttons, list window's left list
+eq(hovered, 7 + 4 + 1 + 1 + 2 + 9 + 9, "every option has a hover description") -- checkboxes, dropdowns, custom box, save + reset, list buttons, list window's left list
 
 -- The chat box is closed after a dictation if it kept focus (and is empty), else left alone.
 local chat = { focus = true, text = "" }
@@ -663,6 +817,45 @@ eq(#YapOMaticDB.corrections, #ns.Defaults.corrections, "old settings gain the ne
 table.remove(YapOMaticDB.slang)
 Fire("ADDON_LOADED", "YapOMatic")
 eq(#YapOMaticDB.slang, #ns.Defaults.slang - 1, "an entry deleted afterwards stays deleted")
+SlashCmdList.YAPOMATICCONFIG("reset")
+
+-- A mode changed without a reload: the app still has the old one, so each dictation says to reload, at most
+-- once a minute, until the mode matches what this session loaded with again.
+local clock = 1000
+local realGetTime = GetTime
+GetTime = function() return clock end
+local function reminded()
+  for _, m in ipairs(Said) do if m:find("/reload to apply", 1, true) then return m end end
+end
+YapOMaticDB.mode = "confirm"
+Fire("ADDON_LOADED", "YapOMatic")
+SlashCmdList.YAPOMATICCONFIG("mode auto")
+wipe(Said); PopupShown = nil
+dict("Guild, now in auto")
+eq(reminded() and reminded():find("/reload to apply auto mode.", 1, true) ~= nil, true, "auto since loading in confirm: says to reload")
+eq(PopupShown, nil, "in chat only, no popup")
+wipe(Said)
+clock = clock + 30
+dict("Guild, half a minute later")
+eq(reminded(), nil, "not again within a minute")
+clock = clock + 31
+dict("Guild, a minute later")
+eq(reminded() ~= nil, true, "again after a minute")
+SlashCmdList.YAPOMATICCONFIG("mode confirm")
+wipe(Said)
+clock = clock + 61
+dict("Guild, back to confirm")
+eq(reminded(), nil, "back to the mode it loaded with: no reminder")
+if ConfirmBox.scripts.OnEscapePressed then ConfirmBox.scripts.OnEscapePressed(ConfirmBox) end
+YapOMaticDB.mode = "auto"
+Fire("ADDON_LOADED", "YapOMatic")
+SlashCmdList.YAPOMATICCONFIG("mode confirm")
+wipe(Said)
+clock = clock + 61
+dict("Guild, now confirming")
+eq(reminded() and reminded():find("/reload to apply confirm mode.", 1, true) ~= nil, true, "confirm since loading in auto: says to reload")
+if ConfirmBox.scripts.OnEscapePressed then ConfirmBox.scripts.OnEscapePressed(ConfirmBox) end
+GetTime = realGetTime
 SlashCmdList.YAPOMATICCONFIG("reset")
 
 if #failures > 0 then error(table.concat(failures, "\n"), 0) end

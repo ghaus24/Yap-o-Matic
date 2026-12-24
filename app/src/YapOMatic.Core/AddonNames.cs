@@ -30,10 +30,17 @@ public static class AddonNames
     /// <param name="Ties">Names a whisper couldn't choose between ("A / B"); it wasn't sent.</param>
     /// <param name="Fixes">Names corrected inside the message ("Jayna -> Jaina Proud").</param>
     /// <param name="Known">How many names each source gave ("friend 12, guild 230").</param>
+    /// <param name="TargetName">The player's target when it was a player ("First Surname").</param>
+    /// <param name="Meant">Whom a whisper was meant for: the target, during a whisper test (/yom debug test).</param>
+    /// <param name="Names">During a whisper test, every name the whisper was matched against, in the addon's order.</param>
     public sealed record DebugLogEntry(long At, string Heard, string? Mode, string? Target, string? Prefix, string? Suffix,
         string? Shown, string? Sent, string? Result, string? Name, string? Fix,
         string? Channel = null, string? WhisperWord = null, IReadOnlyList<Candidate>? Candidates = null,
-        string? Ties = null, string? Fixes = null, string? Known = null);
+        string? Ties = null, string? Fixes = null, string? Known = null,
+        string? TargetName = null, string? Meant = null, IReadOnlyList<KnownName>? Names = null);
+
+    /// <summary>A name the addon knew, and where from (group, target, guild, channel ...).</summary>
+    public sealed record KnownName(string Name, string? From);
 
     /// <summary>A known name and its edit distance from the heard whisper word; From is its source (friend, guild, ...).</summary>
     public sealed record Candidate(string Name, int D, string? From);
@@ -68,9 +75,20 @@ public static class AddonNames
                 .Select(c => new Candidate(c.Table.Get("name").String, (int)(c.Table.Get("d").CastToNumber() ?? 0),
                     c.Table.Get("from").Type == DataType.String ? c.Table.Get("from").String : null))
                 .ToList();
+            // names and namesFrom are two lists side by side (Lua tables of strings keep their order).
+            List<KnownName>? known = null;
+            if (t.Get("names").Table is { } ns)
+            {
+                var from = t.Get("namesFrom").Table;
+                known = [];
+                for (var i = 1; i <= ns.Length; i++)
+                    if (ns.Get(i).Type == DataType.String)
+                        known.Add(new KnownName(ns.Get(i).String, from?.Get(i).Type == DataType.String ? from.Get(i).String : null));
+            }
             list.Add(new DebugLogEntry((long)(t.Get("at").CastToNumber() ?? 0), heard, S("mode"), S("target"), S("prefix"),
                 S("suffix"), S("shown"), S("sent"), S("result"), S("name"), S("fix"),
-                S("channel"), S("whisperWord"), candidates, S("ties"), S("fixes"), S("known")));
+                S("channel"), S("whisperWord"), candidates, S("ties"), S("fixes"), S("known"),
+                S("targetName"), S("meant"), known));
         }
         return list;
     }
@@ -104,6 +122,44 @@ public static class AddonNames
             .Select(v => (v.Table.Get(1).String, v.Table.Get(2).String)).ToList() ?? [];
         var slang = db?.Get("slang").Table?.Values.Where(v => v.Type == DataType.String).Select(v => v.String).ToList() ?? [];
         return new(pairs, slang);
+    }
+
+    /// <summary>
+    /// What the app needs of the addon's settings: whether it asks before sending, where its box opens, and how
+    /// many of WoW's UI units tall the screen is (the label's scale: window height / this = pixels per unit).
+    /// </summary>
+    public sealed record BoxSettings(bool Confirm, BoxPlace? Place, double? UiHeight = null);
+
+    /// <summary>
+    /// Where the confirm box opens (placed in game with /yom move): a point of WoW's screen (TOPLEFT ...) and the
+    /// offsets from it, as fractions of the screen's size; y counts up, as in WoW.
+    /// </summary>
+    public sealed record BoxPlace(string Point, double X, double Y);
+
+    static readonly HashSet<string> Points = ["TOP", "TOPLEFT", "TOPRIGHT", "BOTTOM", "BOTTOMLEFT", "BOTTOMRIGHT", "LEFT", "RIGHT", "CENTER"];
+
+    /// <summary>
+    /// The addon's confirm mode and box place, as of the last /reload or logout: from the most recently saved
+    /// account's file.
+    /// </summary>
+    public static BoxSettings ReadBox(string flavorDirectory)
+    {
+        var f = Files(flavorDirectory).OrderByDescending(x => x.LastWriteTimeUtc).FirstOrDefault();
+        if (f is null) return new(false, null);
+        try { return ParseBox(File.ReadAllText(f.FullName)); }
+        catch (IOException) { return new(false, null); }
+    }
+
+    public static BoxSettings ParseBox(string lua)
+    {
+        var db = Run(lua)?.Get("YapOMaticDB").Table;
+        var confirm = db?.Get("mode") is { Type: DataType.String } m && m.String == "confirm";
+        BoxPlace? place = null;
+        if (db?.Get("place").Table is { } p && p.Get("point") is { Type: DataType.String } point && Points.Contains(point.String)
+            && p.Get("x").CastToNumber() is { } x && p.Get("y").CastToNumber() is { } y && Math.Abs(x) <= 1 && Math.Abs(y) <= 1)
+            place = new(point.String, x, y);
+        double? uiHeight = db?.Get("uiHeight").CastToNumber() is { } h && h is > 100 and < 10000 ? h : null;
+        return new(confirm, place, uiHeight);
     }
 
     /// <summary>Saved files of every account on this install.</summary>
