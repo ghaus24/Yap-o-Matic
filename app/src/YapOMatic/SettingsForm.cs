@@ -15,6 +15,12 @@ interface IAppHost : IGuideHost
     event Action? StatusChanged;
     /// <summary>Closes this window and opens the setup guide.</summary>
     void OpenGuide();
+    UpdateStatus Update { get; }
+    event Action? UpdateChanged;
+    /// <summary>Looks for a newer version and downloads it.</summary>
+    void CheckForUpdate();
+    /// <summary>Closes the app, installs the downloaded update and starts it again. False (and nothing happens) during a dictation.</summary>
+    bool InstallUpdate();
 }
 
 /// <summary>
@@ -82,6 +88,11 @@ sealed class SettingsForm : HeaderlessForm
     readonly EnginePicker _engine;
     readonly List<(string Value, RadioDot Dot)> _engineChoices = [];
     readonly ToggleSwitch _fixTerms;
+
+    // Advanced
+    readonly ToggleSwitch _autoUpdate;
+    readonly Row _updateRow;
+    readonly Button _updateButton;
 
     // Home
     readonly Label _statusTitle;
@@ -166,6 +177,9 @@ sealed class SettingsForm : HeaderlessForm
         _sounds = new ToggleSwitch(_t);
         _startup = new ToggleSwitch(_t);
         _fixTerms = new ToggleSwitch(_t);
+        _autoUpdate = new ToggleSwitch(_t);
+        _updateButton = Button("Check now", UpdateClicked);
+        _updateRow = new Row(_t, $"Version {TrayApp.Version}", "", glyph: Glyph.Sync, right: _updateButton);
 
         // ---- Discord
         _discordOn = new ToggleSwitch(_t);
@@ -317,11 +331,13 @@ sealed class SettingsForm : HeaderlessForm
                 new Row(_t, "Start Yap-o-Matic when I sign in to Windows", "So it's always ready when you play.", glyph: Glyph.Power, right: _startup),
                 new Row(_t, "Setup guide", "Walks you through the microphone, the keys, Discord and a first message.", glyph: Glyph.Info,
                     right: _host is null ? null : Button("Open guide", () => _host.OpenGuide()))));
+            p.Controls.Add(new Card(_t, _pageWidth, "Updates").Add(
+                _updateRow,
+                new Row(_t, "Update automatically", "Downloads new versions by itself and installs them while WoW isn't running, or the next time Yap-o-Matic starts.",
+                    glyph: Glyph.Download, right: _autoUpdate)));
             p.Controls.Add(new Card(_t, _pageWidth, "Files").Add(
                 new Row(_t, "Settings file", "A few rarely used settings are only in this file.", glyph: Glyph.Document, right: Button("Open", () => TrayApp.Open(_path))),
                 new Row(_t, "Log", "What Yap-o-Matic did, for when something goes wrong.", glyph: Glyph.Document, right: Button("Open", () => TrayApp.Open(Log.PathName)))));
-            p.Controls.Add(new Card(_t, _pageWidth, "About").Add(
-                new Row(_t, "Yap-o-Matic", $"Version {TrayApp.Version}. Talk to WoW: Forever's chat instead of typing.", glyph: Glyph.Mic)));
         });
         return discordSteps;
     }
@@ -378,8 +394,12 @@ sealed class SettingsForm : HeaderlessForm
         MaximumSize = new Size(Width, int.MaxValue);
         Location = new Point(work.Left + (work.Width - Width) / 2, work.Top + (work.Height - Height) / 2);
         ActiveControl = _homeItem;
-        if (_host is not null) _host.StatusChanged += OnStatusChanged;
+        if (_host is null) return;
+        _host.StatusChanged += OnStatusChanged;
+        _host.UpdateChanged += OnUpdateChanged;
     }
+
+    void OnUpdateChanged() { if (IsHandleCreated && !IsDisposed) RefreshUpdate(); }
 
     void OnStatusChanged() { if (IsHandleCreated && !IsDisposed) RefreshHome(); }
 
@@ -396,6 +416,7 @@ sealed class SettingsForm : HeaderlessForm
         _sounds.Checked = _s.Sounds;
         _startup.Checked = StartWithWindows.Enabled;
         _fixTerms.Checked = _s.FixGameTerms;
+        _autoUpdate.Checked = _s.AutoUpdate;
         // The offered languages, and one typed into the settings file that isn't among them, kept as it is.
         foreach (var (code, name) in SpeechLanguages.All) { _languageCodes.Add(code); _language.Items.Add(name); }
         if (!_languageCodes.Contains(_s.Language, StringComparer.OrdinalIgnoreCase)) { _languageCodes.Add(_s.Language); _language.Items.Add(_s.Language); }
@@ -431,6 +452,7 @@ sealed class SettingsForm : HeaderlessForm
         foreach (var s in new[] { _silence, _noSpeech, _maxLength }) s.ValueChanged += () => { if (!_loading) _moved.Add(s); Changed(); };
         _sounds.CheckedChanged += Changed;
         _fixTerms.CheckedChanged += Changed;
+        _autoUpdate.CheckedChanged += Changed;
         _startup.CheckedChanged += () =>
         {
             try { if (StartWithWindows.Enabled != _startup.Checked) StartWithWindows.Enabled = _startup.Checked; ShowSaved(); }
@@ -503,6 +525,7 @@ sealed class SettingsForm : HeaderlessForm
             if (_moved.Contains(_maxLength)) t.MaxRecordingMs = (int)Math.Round(_maxLength.Value * 1000);
             t.Sounds = _sounds.Checked;
             t.FixGameTerms = _fixTerms.Checked;
+            t.AutoUpdate = _autoUpdate.Checked;
             t.OverlayPosition = OverlayPositions[_overlay.SelectedIndex].Value;
             t.OverlayStyle = OverlayStyles[_overlayStyle.SelectedIndex].Value;
             t.DiscordMode = _discord.ModeValue;
@@ -542,7 +565,11 @@ sealed class SettingsForm : HeaderlessForm
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         StopPreview();
-        if (_host is not null) _host.StatusChanged -= OnStatusChanged;
+        if (_host is not null)
+        {
+            _host.StatusChanged -= OnStatusChanged;
+            _host.UpdateChanged -= OnUpdateChanged;
+        }
         _saveTimer.Dispose();
         _savedTimer.Dispose();
         base.OnFormClosed(e);
@@ -556,7 +583,28 @@ sealed class SettingsForm : HeaderlessForm
         RefreshDiscord();
         RefreshGame();
         RefreshSpeech();
+        RefreshUpdate();
         RefreshHome();
+    }
+
+    void RefreshUpdate()
+    {
+        var status = _host?.Update ?? new UpdateStatus(UpdateStage.NotInstalled);
+        _updateButton.Text = status.Stage == UpdateStage.Ready ? "Install" : "Check now";
+        _updateButton.Enabled = !status.Busy && status.Stage != UpdateStage.NotInstalled;
+        _updateRow.SetSub(status.Describe(_autoUpdate.Checked), status.Stage switch
+        {
+            UpdateStage.Ready or UpdateStage.UpToDate => _t.Good,
+            UpdateStage.Offline or UpdateStage.Failed => _t.Bad,
+            _ => null,
+        });
+    }
+
+    void UpdateClicked()
+    {
+        if (_host is null) return;
+        if (_host.Update.Stage != UpdateStage.Ready) _host.CheckForUpdate();
+        else if (!_host.InstallUpdate()) Warn(_updateRow, "Finish your message first: installing restarts Yap-o-Matic.");
     }
 
     void RefreshTiming()

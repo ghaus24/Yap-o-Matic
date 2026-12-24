@@ -178,7 +178,8 @@ is closed, Yap-o-Matic sleeps. See *What it uses* above.
 
 **Does it need the internet?** Only for downloads. Talking to chat works offline.
 
-**How do I update it?** You don't have to: it updates itself while you're not playing.
+**How do I update it?** You don't have to: it updates itself while you're not playing. To check for a
+new version yourself, or to turn automatic updates off, open its *Advanced* page.
 
 **How do I uninstall it?** In Windows *Settings → Apps*, find Yap-o-Matic and uninstall it. That
 also removes its addon from WoW and the speech files. Your settings are kept, in case you come back.

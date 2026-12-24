@@ -99,6 +99,12 @@ public sealed class DictationSettings
     /// </summary>
     public bool FixGameTerms { get; set; }
 
+    /// <summary>
+    /// Checks for new versions, downloads them and installs them while WoW isn't running, all by itself. Off: only
+    /// the buttons on the Settings window's Advanced page do.
+    /// </summary>
+    public bool AutoUpdate { get; set; } = true;
+
     // Debug recordings: hidden (no Settings control, and left out of the file until set). Add
     // "DebugRecordings": true by hand to save every dictation for the developer tool.
     /// <summary>Saves each dictation's clip and what became of it in the debug recordings folder.</summary>

@@ -2,6 +2,15 @@
 
 What changed in each version of Yap-o-Matic (WoW Dictate before 0.15), newest first.
 
+## 1.1.0 — 2026-12-23
+
+- Settings has an *Updates* section on its *Advanced* page. It shows your version and whether there's a
+  newer one, and **Check now** looks for one straight away.
+- **Install** there installs a downloaded update at once, even while WoW runs. Yap-o-Matic restarts, which
+  takes a few seconds. Updates that install by themselves still wait until WoW is closed.
+- You can turn off *Update automatically*. Yap-o-Matic then only checks, downloads and installs when you
+  click.
+
 ## 1.0.1 — 2026-12-23
 
 - The log now says when a check for updates finds you have the latest version, so it shows that

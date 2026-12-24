@@ -43,6 +43,9 @@ sealed class TrayApp : ApplicationContext, IAppHost
     public IReadOnlyList<DictationOutcome> Recent => _recentOutcomes;
     public event Action? StatusChanged;
     readonly List<DictationOutcome> _recentOutcomes = [];
+    public UpdateStatus Update => _updater.Status;
+    public event Action? UpdateChanged { add => _updater.Changed += value; remove => _updater.Changed -= value; }
+    public void CheckForUpdate() => _ = _updater.CheckAsync();
 
     public void OpenGuide()
     {
@@ -104,7 +107,8 @@ sealed class TrayApp : ApplicationContext, IAppHost
         WatchSettingsFile();
         _wakeTimer.Tick += (_, _) => CheckAwake();
         _wakeTimer.Start();
-        _updateTimer.Tick += (_, _) => _ = _updater.CheckAsync();
+        if (!_settings.AutoUpdate) _updater.FindDownloaded(); // Settings offers to install it
+        _updateTimer.Tick += (_, _) => { if (_settings.AutoUpdate) CheckForUpdate(); };
         _updateTimer.Start();
         _ = CheckForUpdateSoon();
         if (firstRun) ShowGuide();
@@ -121,7 +125,7 @@ sealed class TrayApp : ApplicationContext, IAppHost
     async Task CheckForUpdateSoon()
     {
         await Task.Delay(TimeSpan.FromMinutes(1)); // not while the app and the game are starting
-        await _updater.CheckAsync();
+        if (_settings.AutoUpdate) CheckForUpdate();
     }
 
     void ApplyUpdate()
@@ -129,6 +133,20 @@ sealed class TrayApp : ApplicationContext, IAppHost
         _wakeTimer.Stop();
         _tray.Visible = false; // the process exits without disposing; no dead icon left in the tray
         _updater.ApplyAndRestart();
+    }
+
+    /// <summary>
+    /// The Settings window's Install button. Works while WoW runs, unlike updates that install by themselves: the
+    /// player picked the moment. False during a dictation, which the restart would lose. The window is open, so the
+    /// engine is loaded: the app exits the normal way first, which frees it.
+    /// </summary>
+    public bool InstallUpdate()
+    {
+        if (!_updater.Ready || _state is DictationState.Listening or DictationState.Transcribing) return false;
+        _settingsForm?.Close(); // saves a change it hasn't yet
+        _updater.ApplyAfterExit();
+        ExitThread();
+        return true;
     }
 
     // ---- asleep while WoW isn't running
@@ -169,7 +187,7 @@ sealed class TrayApp : ApplicationContext, IAppHost
         }
         if (_controller is null)
         {
-            if (_updater.Ready) ApplyUpdate(); // asleep: WoW isn't running and no window is open
+            if (_updater.Ready && _settings.AutoUpdate) ApplyUpdate(); // asleep: WoW isn't running and no window is open
             return;
         }
         if (_switching || _state is DictationState.Listening or DictationState.Transcribing) return;
@@ -477,7 +495,9 @@ sealed class TrayApp : ApplicationContext, IAppHost
     /// <summary>(Re)reads settings and (re)registers hotkeys; a different speech engine is switched to.</summary>
     void ApplySettings()
     {
+        var autoUpdate = _settings.AutoUpdate;
         _settings = LoadSettings();
+        if (_settings.AutoUpdate && !autoUpdate) CheckForUpdate(); // just turned on: not in up to 4 hours
         _appliedWriteTime = File.GetLastWriteTimeUtc(SettingsStore.DefaultPath);
         _wow = default; // the game's folder may have changed
         _beeper.Enabled = _settings.Sounds;

@@ -17,6 +17,8 @@ static class Program
                 if (StartWithWindows.Enabled) StartWithWindows.Enabled = false; // only an entry that starts this copy
                 RemoveDownloads();
             })
+            // An update downloaded earlier installs now, before anything loads, unless the player turned that off.
+            .SetAutoApplyOnStartup(SettingsStore.TryLoad(SettingsStore.DefaultPath)?.AutoUpdate ?? true)
             .OnRestarted(v => Updater.RestartedInto = v.ToString())
             .Run();
 
